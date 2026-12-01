@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  classifyError,
   clampTooltip,
   describeSummary,
   parseErrorStdout,
@@ -130,4 +131,42 @@ test('empty reading has no window chip', () => {
   const reading = { buckets: [], description: null }
   assert.equal(statusText(reading), 'AG ...')
   assert.equal(statusTone(reading), 'neutral')
+})
+
+test('draws an eight-segment bar for the worst bucket', () => {
+  const reading = parseUsageStdout(JSON.stringify(ENVELOPE))
+  assert.equal(statusText(reading, 'bars'), '▰▰▰▰▰▰▱▱')
+  assert.equal(statusText(reading, 'percent'), 'AG 80%')
+  assert.equal(statusText(reading), 'AG 80%')
+
+  const full = { buckets: [{ id: 'a', group: 'G', name: 'G', windowMinutes: 300, usedPercent: 100 }] }
+  const empty = { buckets: [{ id: 'a', group: 'G', name: 'G', windowMinutes: 300, usedPercent: 0 }] }
+  assert.equal(statusText(full, 'bars'), '▰▰▰▰▰▰▰▰')
+  assert.equal(statusText(empty, 'bars'), '▱▱▱▱▱▱▱▱')
+  assert.equal(statusText({ buckets: [] }, 'bars'), 'AG ...')
+  assert.equal(statusText(null, 'bars'), 'AG ...')
+})
+
+test('classifies agy failures by what the person can do about them', () => {
+  assert.equal(classifyError('could not start agy: spawn agy ENOENT'), 'missing')
+  assert.equal(classifyError("'agy' is not recognized as an internal or external command"), 'missing')
+  assert.equal(classifyError('bash: agy: No such file or directory'), 'missing')
+
+  assert.equal(classifyError('You are not signed in to Antigravity'), 'signed-out')
+  assert.equal(classifyError('Please sign in to continue'), 'signed-out')
+  assert.equal(classifyError('request was unauthenticated'), 'signed-out')
+
+  assert.equal(classifyError('HTTP 429 Too Many Requests'), 'rate-limit')
+  assert.equal(classifyError('rate limit exceeded, try later'), 'rate-limit')
+  assert.equal(classifyError('Individual quota reached.'), 'rate-limit')
+  assert.equal(classifyError('RESOURCE_EXHAUSTED'), 'rate-limit')
+
+  assert.equal(classifyError('unsupported command: usage'), 'old-version')
+  assert.equal(classifyError('unknown flag --output-format'), 'old-version')
+  assert.equal(classifyError('your agy is older than 1.1.11'), 'old-version')
+  assert.equal(classifyError('please update agy'), 'old-version')
+
+  assert.equal(classifyError('agy exited with code 2'), 'failed')
+  assert.equal(classifyError(''), 'failed')
+  assert.equal(classifyError(undefined), 'failed')
 })

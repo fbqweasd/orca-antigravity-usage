@@ -7,10 +7,36 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - run: node --test
+
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the manifest parses and matches package.json
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            const manifest = JSON.parse(readFileSync("orca-plugin.json", "utf8"))
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"))
+            if (manifest.version !== pkg.version) {
+              throw new Error(`version mismatch: ${manifest.version} != ${pkg.version}`)
+            }
+            for (const key of ["id", "name", "version", "engines", "execution", "main"])
+              if (!manifest[key]) throw new Error(`manifest is missing ${key}`)
+            if (manifest.manifestVersion !== 2) throw new Error("manifestVersion must be 2")
+            console.log(`ok ${manifest.id} ${manifest.version}`)
+          '

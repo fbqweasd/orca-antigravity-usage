@@ -1,24 +1,30 @@
-// Components panel: one bar per quota window, refreshed only when the person asks.
+// Components panel: a consent gate, one card per quota window, and history sparklines.
 import {
   atom,
   Badge,
   Button,
   Callout,
   Card,
+  Checkbox,
   EmptyState,
+  env,
+  files,
   Heading,
   IconButton,
+  plugin,
   Progress,
-  RelativeTime,
   read,
+  RelativeTime,
   Row,
   set,
+  settings,
   Spinner,
   Stack,
   Text,
-  plugin,
   type PanelContext
 } from 'orca'
+import { bucketHistory, deltaOf, sparkline } from './history.mjs'
+import { t } from './i18n.mjs'
 
 type Bucket = {
   id: string
@@ -29,35 +35,142 @@ type Bucket = {
   resetsAt: number | null
 }
 
-type Snapshot = {
-  reading: { buckets: Bucket[]; description?: string | null } | null
-  updatedAt: number
-  error: string | null
+type HistoryPoint = {
+  at: number
+  buckets: { id: string; usedPercent: number }[]
 }
 
-const EMPTY: Snapshot = { reading: null, updatedAt: 0, error: null }
+type ErrorKind =
+  | 'consent'
+  | 'missing'
+  | 'signed-out'
+  | 'rate-limit'
+  | 'old-version'
+  | 'failed'
+
+type Snapshot = {
+  consented: boolean
+  reading: { buckets: Bucket[] } | null
+  updatedAt: number
+  error: string | null
+  errorKind: ErrorKind | null
+  history: HistoryPoint[]
+  chipStyle: 'percent' | 'bars'
+}
+
+const EMPTY: Snapshot = {
+  consented: false,
+  reading: null,
+  updatedAt: 0,
+  error: null,
+  errorKind: null,
+  history: [],
+  chipStyle: 'percent'
+}
+
+const ERROR_KEYS: Record<ErrorKind, string> = {
+  consent: 'errorConsent',
+  missing: 'errorMissing',
+  'signed-out': 'errorSignedOut',
+  'rate-limit': 'errorRateLimit',
+  'old-version': 'errorOldVersion',
+  failed: 'errorFailed'
+}
+
 const snapshot = atom<Snapshot>(EMPTY)
 const busy = atom(false)
 const showUpdated = atom(false)
+const consentChecked = atom(false)
+const exportError = atom<string | null>(null)
 let updatedTimer: number | undefined
+
+function asSnapshot(value: unknown): Snapshot {
+  const data = (value ?? {}) as Partial<Snapshot>
+  return {
+    consented: data.consented === true,
+    reading: data.reading ?? null,
+    updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : 0,
+    error: typeof data.error === 'string' ? data.error : null,
+    errorKind: data.errorKind ?? null,
+    history: Array.isArray(data.history) ? data.history : [],
+    chipStyle: data.chipStyle === 'bars' ? 'bars' : 'percent'
+  }
+}
+
+function showUpdatedBadge(): void {
+  set(showUpdated, true)
+  clearTimeout(updatedTimer)
+  updatedTimer = setTimeout(() => set(showUpdated, false), 3000)
+}
 
 async function load(refresh = false): Promise<void> {
   set(busy, true)
   try {
-    const next = (await plugin.request('usage.snapshot', { refresh })) as Snapshot
+    const next = asSnapshot(await plugin.request('usage.snapshot', { refresh }))
     set(snapshot, next)
-    if (refresh && !next.error) {
-      set(showUpdated, true)
-      clearTimeout(updatedTimer)
-      updatedTimer = setTimeout(() => set(showUpdated, false), 3000)
-    }
+    if (refresh && !next.error) showUpdatedBadge()
   } catch (error) {
     set(snapshot, {
       ...read(snapshot),
-      error: error instanceof Error ? error.message : String(error)
+      error: error instanceof Error ? error.message : String(error),
+      errorKind: 'failed'
     })
   } finally {
     set(busy, false)
+  }
+}
+
+async function enable(): Promise<void> {
+  set(busy, true)
+  try {
+    await settings.set('riskAccepted', true)
+    set(consentChecked, false)
+    await load(true)
+  } catch (error) {
+    set(snapshot, {
+      ...read(snapshot),
+      error: error instanceof Error ? error.message : String(error),
+      errorKind: 'failed'
+    })
+  } finally {
+    set(busy, false)
+  }
+}
+
+async function turnOff(): Promise<void> {
+  try {
+    await settings.set('riskAccepted', false)
+    set(snapshot, {
+      ...read(snapshot),
+      consented: false,
+      reading: null,
+      updatedAt: 0,
+      error: null,
+      errorKind: null,
+      history: []
+    })
+    set(consentChecked, false)
+    set(showUpdated, false)
+    set(exportError, null)
+  } catch (error) {
+    set(snapshot, {
+      ...read(snapshot),
+      error: error instanceof Error ? error.message : String(error),
+      errorKind: 'failed'
+    })
+  }
+}
+
+async function exportSnapshot(): Promise<void> {
+  set(exportError, null)
+  try {
+    await files.saveAs({
+      suggestedName: t(env.locale, 'exportName'),
+      mimeType: 'application/json',
+      data: JSON.stringify(read(snapshot), null, 2)
+    })
+  } catch (error) {
+    set(exportError, error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -66,10 +179,9 @@ export function setup(ctx: PanelContext): void {
   void load()
   ctx.subscriptions.push(
     plugin.on('usage.changed', (payload) => {
-      set(snapshot, payload as Snapshot)
-      set(showUpdated, true)
-      clearTimeout(updatedTimer)
-      updatedTimer = setTimeout(() => set(showUpdated, false), 3000)
+      const next = asSnapshot(payload)
+      set(snapshot, next)
+      if (!next.error) showUpdatedBadge()
     })
   )
 }
@@ -91,88 +203,216 @@ function groupsOf(buckets: readonly Bucket[]): { name: string; buckets: Bucket[]
   return groups
 }
 
-function BucketRow({ bucket }: { bucket: Bucket }) {
-  const available = bucket.usedPercent === 0
+function formatDelta(delta: number): string {
+  const rounded = Math.round(delta)
+  if (rounded === 0) return '0%'
+  return `${rounded > 0 ? '+' : ''}${rounded}%`
+}
+
+function trendDays(history: readonly HistoryPoint[], id: string): number {
+  const times: number[] = []
+  for (const point of history) {
+    if (point.buckets.some((bucket) => bucket.id === id)) times.push(point.at)
+  }
+  const recent = times.slice(-12)
+  if (recent.length < 2) return 1
+  const span = Math.abs(recent[recent.length - 1] - recent[0])
+  return Math.max(1, Math.round(span / 86_400_000))
+}
+
+function ErrorCallout({
+  locale,
+  error,
+  errorKind,
+  hasReading,
+  loading,
+  onRetry
+}: {
+  locale: string
+  error: string
+  errorKind: ErrorKind | null
+  hasReading: boolean
+  loading: boolean
+  onRetry: () => void
+}) {
+  return (
+    <Callout
+      tone={hasReading ? 'warning' : 'danger'}
+      title={t(locale, hasReading ? 'lastFailed' : 'unavailable')}
+    >
+      <Stack gap="xs">
+        <Text size="xs">{t(locale, ERROR_KEYS[errorKind ?? 'failed'])}</Text>
+        <Text muted size="xs">
+          {error}
+        </Text>
+        <Row justify="end" align="center">
+          <Button variant="ghost" size="xs" icon="refresh" disabled={loading} onPress={onRetry}>
+            {t(locale, 'retry')}
+          </Button>
+        </Row>
+      </Stack>
+    </Callout>
+  )
+}
+
+function BucketRow({
+  bucket,
+  locale,
+  history
+}: {
+  bucket: Bucket
+  locale: string
+  history: HistoryPoint[]
+}) {
+  const values = bucketHistory(history, bucket.id, 12)
+  const glyphs = sparkline(values)
+  const delta = deltaOf(values)
+  const days = trendDays(history, bucket.id)
   const title = bucket.windowName ?? bucket.name
   return (
     <Stack gap="xs">
       <Row justify="between" align="center" gap="sm">
         <Text weight="medium">{title}</Text>
         <Badge tone={toneFor(bucket.usedPercent)}>
-          {available ? 'Quota available' : `${bucket.usedPercent}% used`}
+          {bucket.usedPercent === 0
+            ? t(locale, 'quotaAvailable')
+            : t(locale, 'used', { percent: bucket.usedPercent })}
         </Badge>
       </Row>
       <Progress label={`${bucket.group} ${title}`} labelHidden value={bucket.usedPercent} />
       <Text muted size="xs">
-        {bucket.resetsAt && bucket.resetsAt > Date.now() ? (
+        {bucket.resetsAt !== null && bucket.resetsAt > Date.now() ? (
           <>
-            Resets <RelativeTime at={bucket.resetsAt} />
+            {t(locale, 'resets')} <RelativeTime at={bucket.resetsAt} />
           </>
         ) : (
-          'No reset scheduled'
+          t(locale, 'noReset')
         )}
       </Text>
+      {values.length > 0 ? (
+        <Row justify="between" align="center" gap="sm">
+          <Text size="xs">{glyphs}</Text>
+          <Text muted size="xs">
+            {t(locale, 'trend', { days })}
+            {delta === null ? null : ` · ${formatDelta(delta)}`}
+          </Text>
+        </Row>
+      ) : null}
     </Stack>
   )
 }
 
 export default function Panel() {
+  const locale = env.locale
   const data = read(snapshot)
   const loading = read(busy)
   const updated = read(showUpdated)
+  const checked = read(consentChecked)
+  const saveError = read(exportError)
+
+  if (!data.consented) {
+    return (
+      <Stack gap="md">
+        <Heading level={2}>{t(locale, 'title')}</Heading>
+        <Callout tone="warning" title={t(locale, 'consentTitle')}>
+          <Text size="sm">{t(locale, 'consentBody')}</Text>
+        </Callout>
+        <Checkbox
+          label={t(locale, 'consentCheck')}
+          checked={checked}
+          disabled={loading}
+          onChange={(next) => set(consentChecked, next)}
+        />
+        <Button disabled={!checked || loading} onPress={() => void enable()}>
+          {t(locale, 'enable')}
+        </Button>
+        {data.error && data.errorKind !== 'consent' ? (
+          <ErrorCallout
+            locale={locale}
+            error={data.error}
+            errorKind={data.errorKind}
+            hasReading={false}
+            loading={loading}
+            onRetry={() => void load()}
+          />
+        ) : null}
+      </Stack>
+    )
+  }
+
   const groups = groupsOf(data.reading?.buckets ?? [])
-  const hasReading = data.updatedAt > 0 && groups.length > 0
+  const hasReading = groups.length > 0
+  const showEmpty = !hasReading && !loading && !data.error
 
   return (
     <Stack gap="md">
       <Row justify="between" align="center" gap="sm">
         <Stack gap="xs">
           <Row gap="xs" align="center">
-            <Heading level={2}>Antigravity quota</Heading>
-            {updated ? <Badge tone="success">Updated</Badge> : null}
+            <Heading level={2}>{t(locale, 'title')}</Heading>
+            {updated ? <Badge tone="success">{t(locale, 'updatedBadge')}</Badge> : null}
           </Row>
           <Text muted size="xs">
-            Manual refresh · agy -p /usage
+            {t(locale, 'subtitle')}
           </Text>
         </Stack>
-        <IconButton
-          icon="refresh"
-          label="Refresh usage"
-          tooltip="Run agy -p /usage now"
-          disabled={loading}
-          onPress={() => void load(true)}
-        />
+        <Row gap="xs" align="center">
+          <Button
+            variant="ghost"
+            size="xs"
+            icon="download"
+            onPress={() => void exportSnapshot()}
+          >
+            {t(locale, 'export')}
+          </Button>
+          <IconButton
+            icon="refresh"
+            label={t(locale, 'refreshNow')}
+            disabled={loading}
+            onPress={() => void load(true)}
+          />
+        </Row>
       </Row>
 
       {loading ? (
-        <Callout tone="accent" icon="refresh" title="Refreshing quota">
+        <Callout tone="accent" title={t(locale, 'refreshing')} icon="refresh">
           <Row gap="sm" align="center">
-            <Spinner label="Running agy -p /usage" />
+            <Spinner label={t(locale, 'running')} />
             <Text size="xs" muted>
-              Running agy -p /usage…
+              {t(locale, 'running')}
             </Text>
           </Row>
         </Callout>
       ) : null}
 
       {data.error ? (
-        <Callout
-          tone={hasReading ? 'warning' : 'danger'}
-          title={hasReading ? 'Last refresh failed' : 'Usage unavailable'}
-        >
-          {data.error}
+        <ErrorCallout
+          locale={locale}
+          error={data.error}
+          errorKind={data.errorKind}
+          hasReading={hasReading}
+          loading={loading}
+          onRetry={() => void load(true)}
+        />
+      ) : null}
+
+      {saveError ? (
+        <Callout tone="warning" title={t(locale, 'export')}>
+          <Text muted size="xs">
+            {saveError}
+          </Text>
         </Callout>
       ) : null}
 
-      {!hasReading && !loading && !data.error ? (
+      {showEmpty ? (
         <Stack gap="sm">
           <EmptyState
-            title="No reading yet"
-            description="Manual mode: nothing runs in the background. Refresh once to read agy -p /usage."
+            title={t(locale, 'noReading')}
+            description={t(locale, 'noReadingBody')}
             icon="gauge"
           />
           <Button icon="refresh" onPress={() => void load(true)}>
-            Refresh now
+            {t(locale, 'refreshNow')}
           </Button>
         </Stack>
       ) : null}
@@ -182,7 +422,12 @@ export default function Panel() {
             <Card key={group.name} title={group.name}>
               <Stack gap="md">
                 {group.buckets.map((bucket) => (
-                  <BucketRow key={bucket.id} bucket={bucket} />
+                  <BucketRow
+                    key={bucket.id}
+                    bucket={bucket}
+                    locale={locale}
+                    history={data.history}
+                  />
                 ))}
               </Stack>
             </Card>
@@ -192,13 +437,19 @@ export default function Panel() {
       {data.updatedAt > 0 ? (
         <Row justify="between" align="center" gap="sm">
           <Text muted size="xs">
-            Updated <RelativeTime at={data.updatedAt} />
+            {t(locale, 'updated')} <RelativeTime at={data.updatedAt} />
           </Text>
           <Text muted size="xs">
-            Manual refresh only
+            {t(locale, 'manualOnly')}
           </Text>
         </Row>
       ) : null}
+
+      <Row justify="end" align="center">
+        <Button variant="ghost" size="xs" disabled={loading} onPress={() => void turnOff()}>
+          {t(locale, 'turnOff')}
+        </Button>
+      </Row>
     </Stack>
   )
 }

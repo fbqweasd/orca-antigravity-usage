@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "antigravity-usage",
   "name": "Antigravity Usage",
-  "version": "0.4.0",
-  "description": "Status-bar quota meter and usage panel for Google Antigravity (agy): 5-hour and weekly windows, reset countdowns, and a refresh command.",
+  "version": "0.5.0",
+  "description": "Antigravity (agy) quota in Orca: status-bar chip and sidebar panel with 5-hour/weekly windows, reset countdowns, history trends, threshold alerts, and manual refresh.",
   "license": "MIT",
   "author": {
     "name": "fbqweasd",
@@ -12,11 +12,23 @@
   },
   "repository": "https://github.com/fbqweasd/orca-antigravity-usage",
   "homepage": "https://github.com/fbqweasd/orca-antigravity-usage",
-  "engines": { "orca": ">=1.4.280" },
+  "engines": {
+    "orca": ">=1.4.280"
+  },
   "execution": "trusted-worker",
   "main": "src/main.mjs",
   "pluginApi": 1,
-  "capabilities": [{ "kind": "settings:own" }],
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ],
   "contributes": {
     "panels": [
       {
@@ -28,8 +40,14 @@
       }
     ],
     "commands": [
-      { "id": "antigravityUsage.refresh", "title": "Antigravity: Refresh usage" },
-      { "id": "antigravityUsage.details", "title": "Antigravity: Show quota details" }
+      {
+        "id": "antigravityUsage.refresh",
+        "title": "Antigravity: Refresh usage"
+      },
+      {
+        "id": "antigravityUsage.details",
+        "title": "Antigravity: Show quota details"
+      }
     ],
     "statusBarItems": [
       {
@@ -48,7 +66,59 @@
         "description": "Path or command name for the Antigravity CLI. Defaults to `agy` on PATH.",
         "type": "string",
         "default": "agy"
+      },
+      {
+        "key": "wslDistro",
+        "title": "WSL distribution (Windows)",
+        "description": "Run agy inside this WSL distribution instead of Windows. Leave empty to run agy on Windows.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "riskAccepted",
+        "title": "I understand the risk",
+        "description": "Google does not support reading Antigravity quota from third-party apps on consumer plans. Until this is on, the plugin runs no agy command.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "notifyThresholds",
+        "title": "Notify at 80% and 95%",
+        "description": "Show a desktop notification when a refresh finds a window at or above 80% or 95% used.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "chipStyle",
+        "title": "Status-bar chip",
+        "description": "Percent shows the worst window as AG 62%. Bars shows an eight-segment bar.",
+        "type": "string",
+        "default": "percent",
+        "enum": [
+          "percent",
+          "bars"
+        ],
+        "enumLabels": [
+          "Percent (AG 62%)",
+          "Bars (▰▰▰▰▱▱▱▱)"
+        ]
       }
     ]
-  }
+  },
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Antigravity Usage cover: quota panel for Orca"
+  },
+  "screenshots": [
+    {
+      "path": "assets/panel-loaded.png",
+      "alt": "Panel with four Antigravity quota windows, reset countdowns and trends",
+      "caption": "Four windows with reset countdowns and trends"
+    },
+    {
+      "path": "assets/consent.png",
+      "alt": "Consent screen shown before the first agy read",
+      "caption": "Consent gate before anything runs"
+    }
+  ]
 }

@@ -1,0 +1,61 @@
+name: Bug report
+description: Something is wrong with the chip, the panel, or the agy read.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Never paste tokens, cookies, or account emails.
+  - type: input
+    id: orca
+    attributes:
+      label: Orca version
+      description: Run `orca --version`.
+    validations:
+      required: true
+  - type: input
+    id: agy
+    attributes:
+      label: agy version and platform
+      description: Run `agy --version`; say Windows, macOS, Linux, or WSL.
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where does it happen?
+      options:
+        - Status-bar chip
+        - Antigravity Usage panel
+        - Refresh command
+        - Install or update
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include `orca plugin logs fbqweasd.antigravity-usage` output, with secrets removed.
+    validations:
+      required: true
+  - type: textarea
+    id: panel
+    attributes:
+      label: Panel screenshot (optional)
+      description: Drag a PNG here if the panel looks wrong.

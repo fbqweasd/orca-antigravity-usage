@@ -125,10 +125,41 @@ export function describeSummary(reading, updatedAt) {
   return parts.join(' · ')
 }
 
-/** Status bar text: the worst window only, so the chip stays short. */
-export function statusText(reading) {
+const BAR_SEGMENTS = 8
+const BAR_FILLED = '▰'
+const BAR_EMPTY = '▱'
+
+/**
+ * Status bar text: the worst window only, so the chip stays short.
+ * `percent` shows `AG 62%`; `bars` shows an eight-segment gauge of the same bucket.
+ */
+export function statusText(reading, chipStyle = 'percent') {
   const worst = worstBucket(reading)
-  return worst ? `AG ${worst.usedPercent}%` : 'AG ...'
+  if (!worst) return 'AG ...'
+  if (chipStyle === 'bars') {
+    const filled = Math.min(BAR_SEGMENTS, Math.max(0, Math.round((worst.usedPercent / 100) * BAR_SEGMENTS)))
+    return `${BAR_FILLED.repeat(filled)}${BAR_EMPTY.repeat(BAR_SEGMENTS - filled)}`
+  }
+  return `AG ${worst.usedPercent}%`
+}
+
+const ERROR_PATTERNS = [
+  ['missing', /could not start agy|ENOENT|not recognized|no such file/i],
+  ['signed-out', /not signed in|signed out|sign in|login|unauthenticated|auth/i],
+  ['rate-limit', /\b429\b|rate limit|quota|exhausted|resource_exhausted/i],
+  ['old-version', /unsupported|unknown (command|flag)|older|update agy/i]
+]
+
+/**
+ * Which kind of failure agy reported, so the panel can offer the right next step:
+ * install agy, sign in, wait for the window to reset, or update agy.
+ */
+export function classifyError(message) {
+  const text = typeof message === 'string' ? message : ''
+  for (const [kind, pattern] of ERROR_PATTERNS) {
+    if (pattern.test(text)) return kind
+  }
+  return 'failed'
 }
 
 export function statusTone(reading) {
