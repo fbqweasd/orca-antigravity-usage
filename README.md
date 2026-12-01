@@ -150,7 +150,8 @@ under the plugin's own storage key `history`. Nothing leaves the machine.
 | --- | --- |
 | Orca 1.4.280–1.4.284 | Tested |
 | Orca **opt-in built-in meter** (merged, not in 1.4.285) | Coexists; this plugin is an alternative, not a replacement for the official flow |
-| Local Windows / macOS / Linux | Supported |
+| Local Windows / Linux | Tested in CI |
+| macOS | Same Node/spawn code path; no macOS CI runner on this repository’s plan yet |
 | Windows + WSL | Supported via `wslDistro` |
 | Remote SSH hosts (Orca `orcad`) | **Not supported** — plugins run on the local Orca host; use the official client there |
 | Multiple Antigravity accounts | **Not supported** — reads the default `agy` login |
