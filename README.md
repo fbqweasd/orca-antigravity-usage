@@ -14,7 +14,7 @@ sparklines, threshold alerts, and JSON export.
 AG 62%          ← worst window at a glance (or an eight-segment bar)
 ```
 
-Node the chip to refresh once and open the panel:
+Click the chip to refresh once and open the panel:
 
 ![Antigravity Usage panel](assets/panel-loaded.png)
 
@@ -148,7 +148,7 @@ under the plugin's own storage key `history`. Nothing leaves the machine.
 
 | Surface | Status |
 | --- | --- |
-| Orca 1.4.280–1.4.285 | Tested |
+| Orca 1.4.280–1.4.284 | Tested |
 | Orca **opt-in built-in meter** (merged, not in 1.4.285) | Coexists; this plugin is an alternative, not a replacement for the official flow |
 | Local Windows / macOS / Linux | Supported |
 | Windows + WSL | Supported via `wslDistro` |

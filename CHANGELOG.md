@@ -4,6 +4,12 @@ All notable changes to this plugin. The community directory lists the newest `vX
 
 ## Unreleased
 
+## 0.5.1 — 2026-12-01
+
+### Fixed
+
+- README: click instruction typo and the tested Orca range (1.4.280–1.4.284).
+
 ## 0.5.0 — 2026-12-01
 
 ### Added
