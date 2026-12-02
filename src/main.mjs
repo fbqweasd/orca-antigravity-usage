@@ -10,17 +10,21 @@ import {
   statusTone
 } from './parse.mjs'
 
-// Manual mode: agy runs only when the person asks (chip click, panel refresh, command).
-// Same command as Orca's removed fetcher: print-mode /usage, JSON envelope, no auto-update.
+// Manual by default: agy runs when the person asks (chip click, panel refresh, command).
+// Setting refreshMinutes above 0 adds a timer on top of that; there is still no startup read.
+// Same command as Orca's built-in fetcher: print-mode /usage, JSON envelope, no auto-update.
 const USAGE_ARGS = ['-p', '/usage', '--output-format', 'json', '--print-timeout', '20s']
 const RUN_TIMEOUT_MS = 30_000
 const MAX_OUTPUT_BYTES = 512 * 1024
 const ITEM_ID = 'quota'
 const PANEL_ID = 'quota'
+const SETTINGS_PANEL_ID = 'settings'
 
 const CONSENT_MESSAGE = 'Antigravity usage is off until you accept the risk'
 const HISTORY_KEY = 'history'
 const NOTIFIED_KEY = 'notified'
+const CHIP_METRIC_KEY = 'chipMetric'
+const MAX_REFRESH_MINUTES = 24 * 60
 const HISTORY_DAYS = 7
 const MAX_HISTORY_POINTS = 200
 const MAX_NOTIFIED_KEYS = 200
@@ -33,6 +37,12 @@ let lastErrorKind = null
 let lastUpdatedAt = 0
 let consented = false
 let chipStyle = 'percent'
+let chipMetric = 'auto'
+let chipMetricLoaded = false
+let percentMode = 'used'
+let refreshMinutes = 0
+let timerMinutes = 0
+let refreshTimer = null
 let history = []
 let historyLoaded = false
 let notified = {}
@@ -48,6 +58,11 @@ export default async function activate(orca, options = {}) {
   lastUpdatedAt = 0
   consented = false
   chipStyle = 'percent'
+  chipMetric = 'auto'
+  chipMetricLoaded = false
+  percentMode = 'used'
+  refreshMinutes = 0
+  stopRefreshTimer()
   history = []
   historyLoaded = false
   notified = {}
@@ -56,6 +71,7 @@ export default async function activate(orca, options = {}) {
   const openPanel = options.openPanel ?? openUsagePanel
   runUsage = options.runAgy ?? runAgy
 
+  await ensureChipMetric()
   const settings = await readSettings()
   applyConsent(settings)
 
@@ -69,14 +85,18 @@ export default async function activate(orca, options = {}) {
 
   orca.commands.register('antigravityUsage.details', async () => {
     await refresh()
-    openPanel()
+    openPanel(PANEL_ID)
     if (!consented) return lastError ?? CONSENT_MESSAGE
-    const summary = describeSummary(lastReading, lastUpdatedAt)
+    const summary = describeSummary(lastReading, lastUpdatedAt, percentMode)
     return lastReading && lastError
       ? `${summary} · last refresh failed: ${lastError}`
       : lastReading
         ? summary
         : `Antigravity usage unavailable: ${lastError ?? 'no reading yet'}`
+  })
+
+  orca.commands.register('antigravityUsage.settings', async () => {
+    openPanel(SETTINGS_PANEL_ID)
   })
 
   // Open the "Antigravity Usage" panel for the four bars; the toast has one line only.
@@ -87,6 +107,20 @@ export default async function activate(orca, options = {}) {
       applyConsent(await readSettings())
     }
     return snapshot()
+  })
+
+  // The panel picks which window the chip shows; the id list is only known after a read.
+  orca.panels.handle('usage.setChipMetric', async (input) => {
+    const value = typeof input?.value === 'string' ? input.value.trim().slice(0, 128) : ''
+    chipMetric = value && value !== 'auto' ? value : 'auto'
+    await saveChipMetric()
+    await updateStatusBar()
+    return snapshot()
+  })
+
+  orca.panels.handle('usage.openSettings', async () => {
+    openPanel(SETTINGS_PANEL_ID)
+    return { ok: true }
   })
 
   // Consent and chip style apply as soon as they change in Settings, without a click.
@@ -112,12 +146,18 @@ async function readSettings() {
   const values = await orcaRef.settings.get()
   const agyPath = typeof values.agyPath === 'string' ? values.agyPath.trim() : ''
   const wslDistro = typeof values.wslDistro === 'string' ? values.wslDistro.trim() : ''
+  const minutes = Number(values.refreshMinutes)
   return {
     agyPath: agyPath || 'agy',
     wslDistro,
     riskAccepted: values.riskAccepted === true,
     notifyThresholds: values.notifyThresholds !== false,
-    chipStyle: values.chipStyle === 'bars' ? 'bars' : 'percent'
+    chipStyle: values.chipStyle === 'bars' ? 'bars' : 'percent',
+    percentMode: values.percentMode === 'remaining' ? 'remaining' : 'used',
+    refreshMinutes:
+      Number.isFinite(minutes) && minutes > 0
+        ? Math.min(MAX_REFRESH_MINUTES, Math.max(1, minutes))
+        : 0
   }
 }
 
@@ -125,6 +165,9 @@ async function readSettings() {
 function applyConsent(settings) {
   consented = settings.riskAccepted
   chipStyle = settings.chipStyle
+  percentMode = settings.percentMode
+  refreshMinutes = settings.refreshMinutes
+  scheduleRefresh()
   if (consented) {
     if (lastErrorKind === 'consent') {
       lastError = null
@@ -136,6 +179,25 @@ function applyConsent(settings) {
   lastError = CONSENT_MESSAGE
   lastErrorKind = 'consent'
   lastUpdatedAt = 0
+}
+
+/** One timer for the active interval; consent off, 0 minutes, or a new interval clears it. */
+function scheduleRefresh() {
+  const next = consented ? refreshMinutes : 0
+  if (next === timerMinutes && (next === 0 || refreshTimer)) return
+  stopRefreshTimer()
+  timerMinutes = next
+  if (next === 0) return
+  refreshTimer = setInterval(() => {
+    void refresh()
+  }, next * 60_000)
+  refreshTimer.unref?.()
+}
+
+function stopRefreshTimer() {
+  if (refreshTimer) clearInterval(refreshTimer)
+  refreshTimer = null
+  timerMinutes = 0
 }
 
 async function refresh() {
@@ -244,14 +306,19 @@ async function snapshot() {
     error: lastError,
     errorKind: lastErrorKind,
     history,
-    chipStyle
+    chipStyle,
+    chipMetric,
+    percentMode,
+    refreshMinutes
   }
 }
 
 async function updateStatusBar() {
-  const text = lastReading ? statusText(lastReading, chipStyle) : 'AG —'
+  const text = lastReading
+    ? statusText(lastReading, chipStyle, chipMetric, percentMode)
+    : 'AG —'
   const tone = lastReading
-    ? statusTone(lastReading)
+    ? statusTone(lastReading, chipMetric)
     : lastErrorKind === 'consent'
       ? 'neutral'
       : lastError
@@ -260,7 +327,7 @@ async function updateStatusBar() {
   const updated = lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleTimeString() : ''
   const tooltip = clampTooltip(
     lastReading
-      ? `${describeSummary(lastReading, lastUpdatedAt)}${lastError ? ` · last refresh failed: ${lastError}` : ''} · click to refresh, or open the Antigravity Usage panel`
+      ? `${describeSummary(lastReading, lastUpdatedAt, percentMode)}${lastError ? ` · last refresh failed: ${lastError}` : ''} · click to refresh, or open the Antigravity Usage panel`
       : lastError
         ? `Antigravity usage: ${lastError} · click to retry`
         : 'Antigravity usage: not read yet · click to refresh'
@@ -269,6 +336,26 @@ async function updateStatusBar() {
     await orcaRef.host.call('statusBar.update', { id: ITEM_ID, text, tone, tooltip })
   } catch (error) {
     orcaRef.log(`statusBar.update failed: ${messageOf(error)}${updated ? ` (${updated})` : ''}`)
+  }
+}
+
+/** The chip bucket is picked in the panel, so it lives in storage instead of Settings. */
+async function ensureChipMetric() {
+  if (chipMetricLoaded) return
+  chipMetricLoaded = true
+  try {
+    const stored = await orcaRef.storage.get(CHIP_METRIC_KEY)
+    if (typeof stored === 'string' && stored.length > 0) chipMetric = stored
+  } catch (error) {
+    orcaRef.log(`could not read ${CHIP_METRIC_KEY}: ${messageOf(error)}`)
+  }
+}
+
+async function saveChipMetric() {
+  try {
+    await orcaRef.storage.set(CHIP_METRIC_KEY, chipMetric)
+  } catch (error) {
+    orcaRef.log(`could not save ${CHIP_METRIC_KEY}: ${messageOf(error)}`)
   }
 }
 
@@ -371,10 +458,10 @@ function installedPluginKey() {
  * Orca has no host method that opens a panel, so ask the CLI; it shows the panel in the
  * right sidebar without taking focus. Synchronous so the click's summary stays the toast.
  */
-function openUsagePanel() {
+function openUsagePanel(panelId = PANEL_ID) {
   const cli = process.env.ORCA_CLI_COMMAND || 'orca'
   try {
-    const child = spawn(cli, ['plugin', 'open', installedPluginKey(), '--panel', PANEL_ID], {
+    const child = spawn(cli, ['plugin', 'open', installedPluginKey(), '--panel', panelId], {
       windowsHide: true,
       stdio: 'ignore',
       detached: true
@@ -388,4 +475,10 @@ function openUsagePanel() {
 
 function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Orca calls this on reload, disable or quit; a live interval must not outlive the worker. */
+export async function deactivate() {
+  stopRefreshTimer()
+  orcaRef = null
 }

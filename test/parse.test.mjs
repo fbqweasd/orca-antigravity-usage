@@ -72,6 +72,29 @@ test('parses windows, skips disabled buckets, keeps unknown windows', () => {
   assert.equal(statusTone(reading), 'warning')
 })
 
+test('pins the chip to a chosen bucket and falls back to the worst', () => {
+  const reading = parseUsageStdout(JSON.stringify(ENVELOPE))
+  assert.ok(reading)
+
+  assert.equal(statusText(reading, 'percent', 'gemini-5h'), 'AG 38%')
+  assert.equal(statusTone(reading, 'gemini-5h'), 'neutral')
+  assert.equal(statusText(reading, 'bars', 'gemini-5h'), '▰▰▰▱▱▱▱▱')
+
+  assert.equal(statusText(reading, 'percent', 'gemini-weekly'), 'AG 10%')
+  assert.equal(statusText(reading, 'percent', 'missing-bucket'), 'AG 80%')
+  assert.equal(statusTone(reading, 'missing-bucket'), 'warning')
+})
+
+test('shows remaining headroom when asked', () => {
+  const reading = parseUsageStdout(JSON.stringify(ENVELOPE))
+  assert.ok(reading)
+
+  assert.equal(statusText(reading, 'percent', 'auto', 'remaining'), 'AG 20% left')
+  assert.equal(statusText(reading, 'bars', 'auto', 'remaining'), '▰▰▱▱▱▱▱▱')
+  assert.equal(statusTone(reading, 'auto'), 'warning')
+  assert.match(describeSummary(reading, 0, 'remaining'), /Third party 5h: 20% left/)
+})
+
 test('rounds remaining fraction to whole used percent, clamped', () => {
   const reading = parseUsageStdout(
     JSON.stringify({

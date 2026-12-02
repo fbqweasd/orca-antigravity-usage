@@ -1,7 +1,7 @@
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-// Activates the worker against a stub host. Manual mode: activation runs no agy, so the
+// Activates the worker against a stub host. Manual by default: activation runs no agy, so the
 // tests assert the unread chip, then exercise explicit refresh, consent, history,
 // notifications, panel snapshots and the chip click.
 
@@ -114,7 +114,10 @@ test('consent gate: nothing runs until the risk is accepted', async () => {
     error: CONSENT_MESSAGE,
     errorKind: 'consent',
     history: [],
-    chipStyle: 'percent'
+    chipStyle: 'percent',
+    chipMetric: 'auto',
+    percentMode: 'used',
+    refreshMinutes: 0
   })
 
   assert.equal(await orca.handlers.get('antigravityUsage.refresh')(), CONSENT_MESSAGE)
@@ -163,7 +166,10 @@ test('manual mode: no agy on activation; a failed refresh is classified', async 
     error: null,
     errorKind: null,
     history: [],
-    chipStyle: 'percent'
+    chipStyle: 'percent',
+    chipMetric: 'auto',
+    percentMode: 'used',
+    refreshMinutes: 0
   })
 
   const refresh = await orca.handlers.get('antigravityUsage.refresh')()
@@ -298,4 +304,102 @@ test('settings changes apply immediately: revoking consent clears the reading an
   assert.equal(payload.consented, false)
   assert.equal(payload.reading, null)
   assert.equal(payload.errorKind, 'consent')
+})
+
+test('chip metric pins one bucket, persists it and falls back to auto', async () => {
+  const orca = createStubOrca({
+    settings: { riskAccepted: true },
+    storage: { chipMetric: 'gemini-7d' }
+  })
+  const worker = await import('../src/main.mjs')
+
+  await worker.default(orca, { runAgy: async () => ({ ok: true, reading: READING }) })
+
+  const loaded = await orca.panelHandlers.get('usage.snapshot')({ refresh: true })
+  assert.equal(loaded.chipMetric, 'gemini-7d')
+  assert.equal(lastStatus(orca).text, 'AG 82%')
+  assert.equal(lastStatus(orca).tone, 'warning')
+
+  const pinned = await orca.panelHandlers.get('usage.setChipMetric')({ value: 'gemini-5h' })
+  assert.equal(pinned.chipMetric, 'gemini-5h')
+  assert.equal(lastStatus(orca).text, 'AG 96%')
+  assert.equal(lastStatus(orca).tone, 'danger')
+
+  const write = orca.calls
+    .filter((call) => call.method === 'storage.set' && call.params.key === 'chipMetric')
+    .at(-1)
+  assert.equal(write.params.value, 'gemini-5h')
+
+  const auto = await orca.panelHandlers.get('usage.setChipMetric')({ value: 'auto' })
+  assert.equal(auto.chipMetric, 'auto')
+  assert.equal(lastStatus(orca).text, 'AG 96%')
+
+  await worker.deactivate()
+})
+
+test('auto refresh runs on the configured interval and stops on deactivate', async () => {
+  mock.timers.enable({ apis: ['setInterval'] })
+  try {
+    const orca = createStubOrca({ settings: { riskAccepted: true, refreshMinutes: 1 } })
+    const worker = await import('../src/main.mjs')
+    const flush = async () => {
+      for (let index = 0; index < 10; index += 1) {
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+    }
+    let runs = 0
+
+    await worker.default(orca, {
+      runAgy: async () => {
+        runs += 1
+        return { ok: true, reading: READING }
+      }
+    })
+
+    const initial = await orca.panelHandlers.get('usage.snapshot')({})
+    assert.equal(initial.refreshMinutes, 1)
+    assert.equal(runs, 0, 'a read ran at startup')
+
+    mock.timers.tick(59_999)
+    await flush()
+    assert.equal(runs, 0)
+
+    mock.timers.tick(1)
+    await flush()
+    assert.equal(runs, 1)
+    assert.equal(lastStatus(orca).text, 'AG 96%')
+
+    await worker.deactivate()
+    mock.timers.tick(60_000)
+    await flush()
+    assert.equal(runs, 1, 'the interval outlived deactivate')
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('percent mode can show the headroom left', async () => {
+  const orca = createStubOrca({ settings: { riskAccepted: true, percentMode: 'remaining' } })
+  const worker = await import('../src/main.mjs')
+
+  await worker.default(orca, { runAgy: async () => ({ ok: true, reading: READING }) })
+  const snapshot = await orca.panelHandlers.get('usage.snapshot')({ refresh: true })
+
+  assert.equal(snapshot.percentMode, 'remaining')
+  assert.equal(lastStatus(orca).text, 'AG 4% left')
+  assert.equal(lastStatus(orca).tone, 'danger')
+
+  await worker.deactivate()
+})
+
+test('settings command opens the settings panel', async () => {
+  const orca = createStubOrca()
+  const worker = await import('../src/main.mjs')
+  const opened = []
+
+  await worker.default(orca, { openPanel: (id) => opened.push(id) })
+  await orca.handlers.get('antigravityUsage.settings')()
+
+  assert.deepEqual(opened, ['settings'])
+  await worker.deactivate()
 })

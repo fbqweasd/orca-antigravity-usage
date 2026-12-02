@@ -8,7 +8,7 @@
 
 Antigravity quota in Orca: a status-bar chip and a sidebar panel for **Google Antigravity (`agy`)**.
 Four windows — Gemini and Claude/GPT, 5-hour and weekly — with reset countdowns, history
-sparklines, threshold alerts, and JSON export.
+sparklines, threshold alerts, used or remaining percentages, and a settings panel.
 
 ```
 AG 62%          ← worst window at a glance (or an eight-segment bar)
@@ -18,40 +18,41 @@ Click the chip to refresh once and open the panel:
 
 ![Antigravity Usage panel](assets/panel-loaded.png)
 
-- **Manual only.** Nothing runs in the background. `agy` runs when you click the chip, press
-  Refresh, or run the refresh command.
+- **Manual by default.** `agy` runs when you click the chip, press Refresh, or run the refresh
+  command. Set `refreshMinutes` to refresh on an interval instead; nothing runs at startup.
 - **Consent first.** Nothing runs at all until you accept the risk in the panel.
+- **Choose the chip value.** Show the most-used window automatically, or pin one window from the
+  panel.
 - **History stays local.** Readings are kept in Orca's plugin storage for up to seven days.
 - Not affiliated with Google or Stably/Orca. No telemetry, no analytics, no network calls of its own.
 
-## Why manual mode
+## Refresh model
 
-Google's Antigravity team says third-party apps must integrate through ACP, and that even
-read-only `agy -p /usage` calls from another app are **not supported** on consumer plans. Orca
-removed its built-in meter for that reason ([PR #50137](https://github.com/stablyai/orca/pull/50137)).
-A later Orca change re-adds an **opt-in** meter ([PR #53523](https://github.com/stablyai/orca/pull/53523));
-when your Orca version ships it, that built-in is the official path. This plugin stays useful if
-you want manual-only reads, a custom panel, local history, or a meter before that release.
+By default the worker reads only when you ask. `refreshMinutes` adds an interval on top of that:
+the worker runs `agy -p /usage` every N minutes while usage is on, and stops the timer as soon as
+you set it back to `0`, turn usage off, or disable the plugin.
 
-This plugin never polls, never runs at startup, and never reads Google OAuth tokens.
-
-> [!WARNING]
-> Reading quota this way is still a third-party wrapper of `agy -p`. Google staff confirmed that
-> wrapping `agy -p` — even for read-only `/usage` — is not supported under consumer plans, and the
-> terms say third-party access may suspend the Antigravity and/or Gemini CLI account. Use it only
-> if you accept that risk. See [Risks](#risks).
+Orca's built-in meter reads the same command. As of 2026-12-01, Google's Antigravity terms permit
+running the unmodified harness through supported interfaces, including the CLI in headless mode
+([terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq)). This
+plugin still never runs at startup and never reads Google OAuth tokens; it exists for a custom
+panel, local history, and a manual-by-default mode.
 
 ## Features
 
-- Status-bar chip for the most constrained window, with `percent` and eight-segment `bars` styles.
+- Status-bar chip for the most-used window, or a window you pin in the panel, with `percent` and
+  eight-segment `bars` styles.
 - **Antigravity Usage** panel: one card per model group, one progress bar per window, used
   percentage, reset countdown, 12-point sparkline and change since the previous read.
+- Manual refresh by default; `refreshMinutes` refreshes on an interval you choose.
 - Click the chip to refresh once and open the panel in the right sidebar.
 - Explicit consent gate; turning usage off clears the reading immediately.
 - Targeted errors for a missing `agy`, a signed-out CLI, rate limiting, an old `agy`, and parse
   failures.
 - Optional desktop notification at 80% and 95%, once per window and reset.
-- Export the current snapshot and history as JSON.
+- Used or remaining percentages in the chip, panel badges, progress bars, and sparklines.
+- **Settings panel**: refresh interval, used/remaining mode, chip value and style, alerts, and CLI
+  paths in one window.
 - WSL support on Windows (`wslDistro`).
 - Panel in English, Korean, Japanese, and Simplified Chinese (follows Orca's UI language).
 - Zero dependencies; the worker is plain Node ESM and the panel has no build step.
@@ -108,10 +109,14 @@ Turning it off clears the chip and the cached reading.
 | `agyPath` | `agy` | Command name on `PATH`, or an absolute path. Use an absolute path when Orca does not inherit the shell that can find `agy`. |
 | `wslDistro` | _(empty)_ | Windows only. Runs `wsl.exe -d <distro> -- agy …` so the CLI's WSL login is used. |
 | `riskAccepted` | `false` | The consent gate. While off, no `agy` command runs. |
+| `refreshMinutes` | `0` | `0` = manual refresh only. Any other value refreshes every N minutes while usage is on (1–1440; 5–60 is a safe range). |
 | `notifyThresholds` | `true` | Desktop notification when a read finds a window at or above 80% or 95%, once per window and reset. |
 | `chipStyle` | `percent` | `percent` shows `AG 62%`; `bars` shows `▰▰▰▰▱▱▱▱`. |
+| `percentMode` | `used` | `used` shows spent quota; `remaining` shows headroom (`AG 38% left`). |
 
-There is no interval setting: every read is an explicit action.
+The **Antigravity Usage Settings** panel exposes every option directly; the same values also appear
+under Settings → Plugins. The chip value is chosen there: **Auto** shows the most-used window, or
+pin one group/window. The choice is stored in the plugin's own storage so it survives restarts.
 
 ## How it works
 
@@ -123,7 +128,8 @@ agy -p /usage --output-format json --print-timeout 20s
 ```
 
 with `AGY_CLI_DISABLE_AUTO_UPDATE=true`, a 30-second outer timeout, and a 512 KiB output cap. On
-Windows with `wslDistro` set it runs `wsl.exe -d <distro> -- agy …` instead. It reads
+Windows with `wslDistro` set it runs `wsl.exe -d <distro> -- agy …` instead. That command runs on
+an explicit action, or every `refreshMinutes` while usage is on. It reads
 `command.data.groups[].buckets[]`:
 
 - `remaining_fraction` → used percentage (`1 - remaining_fraction`, rounded and clamped)
@@ -132,7 +138,9 @@ Windows with `wslDistro` set it runs `wsl.exe -d <distro> -- agy …` instead. I
 - buckets with `disabled: true` are unmetered and are not shown
 
 History is appended only after a successful read, capped at seven days and 200 points, and stored
-under the plugin's own storage key `history`. Nothing leaves the machine.
+under the plugin's own storage key `history`. The panel's chip picker is stored as `chipMetric`:
+`auto` follows the highest used percentage, and any other value is a bucket id. Nothing leaves the
+machine.
 
 ## Errors
 
@@ -158,29 +166,18 @@ under the plugin's own storage key `history`. Nothing leaves the machine.
 
 ## Risks
 
-Orca removed its built-in meter with this explanation ([PR #50137](https://github.com/stablyai/orca/pull/50137)):
+As of 2026-12-01, Google's Antigravity terms permit running the unmodified harness through
+supported interfaces, including the CLI in headless mode (`agy -p`) and a third-party UI
+([terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq)). Orca
+restored its built-in meter on that basis: opt-in in [#53523](https://github.com/stablyai/orca/pull/53523),
+then default-on in [#54408](https://github.com/stablyai/orca/pull/54408).
 
-> Google's Antigravity team has said outside clients are supported only through ACP, and there
-> are reports that running `agy -p` headlessly or reading quota outside ACP can get accounts
-> flagged. … I also considered keeping the meter off by default behind a toggle, but it would
-> still give users a switch that risks their account.
+Repurposing the harness as a raw model proxy, reusing OAuth credentials directly, or pooling and
+reselling entitlements is still prohibited. Violations can suspend Antigravity access, with an
+appeal path, and do not affect the broader Google account.
 
-Google staff confirmed the read-only case directly on the AI Developers Forum:
-
-> "even for read-only commands like `/usage` or `/credits`, wrapping `agy -p` inside a third-party
-> application is not supported under consumer plans" … "At this time, there is no native ACP
-> method or public API to expose consumer quota or credits"
-> — [forum reply, 2026-11-23](https://discuss.ai.google.dev/t/tos-clarification-read-only-agy-p-usage-credits-from-acp-clients-or-native-quota-surface/203283)
-
-The [FAQ](https://antigravity.google/docs/faq#can-i-use-antigravity-cli-headless-mode-in-third-party-coding-agents-or-automate-account-switching)
-and [terms](https://antigravity.google/terms) call third-party access a breach that may suspend
-the Antigravity and/or Gemini CLI account. There are reported suspensions for agents calling the
-CLI ([example](https://discuss.ai.google.dev/t/account-suspended-again-multi-agent-setup-calling-antigravity-cli/197297)).
-The only compliant programmatic source today is ACP, which reports tokens, not plan quota
-([#1045](https://github.com/google-antigravity/antigravity-cli/issues/1045)).
-
-Manual mode removes background traffic, but does not make the call itself supported. If that
-risk is unacceptable, use `agy /usage` interactively in the official client and skip this plugin.
+This plugin only changes how often a read happens; it does not change what `agy -p /usage` does.
+`refreshMinutes` above `0` adds background calls, which is why the default is manual.
 
 **Permissions.** `trusted-worker` means a separate Node.js process running as you. It runs `agy`
 and the `orca` CLI (to open its own panel), reads and writes its own settings/storage, and shows
@@ -201,7 +198,6 @@ network traffic is what `agy` itself sends to Google during a read you requested
 | Panel language is wrong | Orca UI language | Change Orca's language; the panel follows `env.locale` |
 | WSL read fails | Wrong distro or agy not in WSL `PATH` | `wsl -d <distro> -- agy --version`; set `agyPath` to `agy` or an absolute WSL path |
 | macOS can't find `agy` | GUI apps don't inherit shell `PATH` | Set `agyPath` to the absolute path from `which agy` |
-| Export fails | Save dialog cancelled or disk error | Retry; the raw error appears in the panel |
 
 Logs: `orca plugin logs fbqweasd.antigravity-usage`.
 
@@ -212,10 +208,11 @@ orca-plugin.json      manifest (trusted-worker, panel, commands, chip, settings,
 src/main.mjs          worker: consent gate, agy spawn (local/WSL), history, alerts
 src/command.mjs       pure argv builder for agy and WSL
 src/parse.mjs         envelope parsing, error classification, chip text
-src/panel.tsx         components panel (consent, cards, trends, export)
+src/panel.tsx         usage panel (consent, cards, trends, chip picker)
+src/settings-panel.tsx  settings panel (display, refresh, alerts, paths)
 src/i18n.mjs          en / ko / ja / zh strings
 src/history.mjs       sparkline and history helpers
-test/                 30 tests, no agy runs
+test/                 36 tests, no agy runs
 ```
 
 ```sh
@@ -238,9 +235,13 @@ MIT — see [LICENSE](LICENSE).
 Orca에서 Google Antigravity(`agy`)의 5시간/주간 쿼터를 보여주는 플러그인입니다. 상태바 칩과
 오른쪽 사이드바 패널을 제공합니다.
 
-- **수동 모드**: 백그라운드 실행 없음. 칩 클릭, 패널 새로고침, 명령을 실행할 때만 `agy`가 한 번 돕니다.
+- **기본 수동, 선택적 자동**: 칩 클릭, 패널 새로고침, 명령을 실행할 때만 `agy`가 돕니다.
+  `refreshMinutes`를 0보다 크게 지정하면 사용량이 켜져 있는 동안 그 주기마다 자동으로 읽습니다.
 - **동의 게이트**: 패널에서 위험을 확인하고 켜기 전에는 아무 것도 실행하지 않습니다.
-- **기록/알림/내보내기**: 최근 7일 추세 스파크라인, 80%·95% 알림(선택), JSON 내보내기.
+- **칩 표시값 선택**: 패널에서 자동(가장 많이 사용한 창) 또는 특정 그룹/창을 골라 표시합니다.
+- **사용량/남은 양 선택**: 칩, 패널 배지, 진행 바, 스파크라인을 사용량 또는 남은 양 기준으로 표시합니다.
+- **설정 창**: 새로 고침 주기, 표시 기준, 칩 스타일, 알림, CLI 경로를 한 화면에서 바꿉니다.
+- **기록/알림**: 최근 7일 추세 스파크라인, 80%·95% 알림(선택).
 - **WSL 지원**: Windows에서 `wslDistro`를 지정하면 WSL 안의 `agy`를 사용합니다.
 - **다국어**: Orca UI 언어에 따라 영어/한국어/일본어/중국어 패널.
 - 원격 SSH 호스트와 다중 계정은 지원하지 않습니다.
@@ -251,9 +252,10 @@ orca plugin install fbqweasd/orca-antigravity-usage
 ```
 
 - `agy >= 1.1.11`이 Orca와 같은 머신(또는 지정한 WSL 배포판)에 설치·로그인되어 있어야 합니다.
-- 설정(Settings → Plugins)에서 `agyPath`, `wslDistro`, `riskAccepted`, `notifyThresholds`,
-  `chipStyle`을 바꿀 수 있습니다.
-- **위험**: Google은 ACP 외 연동을 지원하지 않으며, 제3자 앱에서 `agy -p /usage`를 감싸는 것은
-  consumer 플랜에서 미지원입니다. 계정 정지 사례가 보고되어 있습니다. 수동 모드라도 호출 자체가
-  지원되는 것은 아니므로, 위험을 감수할 때만 켜세요.
+- **Antigravity Usage Settings** 패널에서 `agyPath`, `wslDistro`, `riskAccepted`, `refreshMinutes`,
+  `notifyThresholds`, `chipStyle`, `percentMode`와 칩 표시값을 바꿀 수 있습니다. 같은 값은
+  Settings → Plugins에도 나타납니다.
+- **정책**: 2026-12-01 개정된 Antigravity 약관은 수정하지 않은 CLI의 헤드리스 실행(`agy -p`)과
+  서드파티 UI 래핑을 허용합니다. OAuth 자격 증명 직접 사용, 모델 프록시화, 계정 풀링은 여전히
+  금지이며 위반 시 Antigravity 접근만 정지될 수 있습니다.
 - Orca 기본 usage 팝업에는 넣을 수 없어, 자체 상태바 칩과 사이드바 패널로 표시합니다.

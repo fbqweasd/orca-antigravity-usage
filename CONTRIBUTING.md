@@ -21,14 +21,15 @@ The plugin has no build step and no dependencies. `src/panel.tsx` is transpiled 
 | `src/main.mjs` | Worker: consent gate, agy spawn (local or WSL), history, alerts |
 | `src/command.mjs` | Pure argv builder for agy and WSL |
 | `src/parse.mjs` | JSON envelope parsing, error classification, chip text |
-| `src/panel.tsx` | Components panel |
+| `src/panel.tsx` | Usage components panel |
+| `src/settings-panel.tsx` | Settings components panel |
 | `src/i18n.mjs` | en/ko/ja/zh strings |
 | `src/history.mjs` | Sparkline and bucket history helpers |
 | `test/` | `node --test`, no agy runs |
 
 ## Rules
 
-- Manual only: never add a timer, a startup read, or any background `agy` call.
+- Manual by default: never add a startup read. Background `agy` calls may only come from the opt-in `refreshMinutes` timer, and `deactivate()` must clear it.
 - No account rotation, account sharing, or reading Google OAuth tokens directly.
 - No new dependencies; bundle nothing. Keep the worker and panel dependency-free.
 - Do not change the manifest's panel, command, or status-bar shape without a version bump: any change to contributions can force every user through a new approval.

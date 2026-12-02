@@ -4,6 +4,37 @@ All notable changes to this plugin. The community directory lists the newest `vX
 
 ## Unreleased
 
+## 0.7.0 — 2026-12-02
+
+### Added
+
+- **Used or remaining:** `percentMode` switches the chip, panel badges, progress bars, sparklines, and tooltip between spent quota and headroom left. The chip shows `AG 38% left` in remaining mode.
+- **Settings panel:** a second sidebar panel collects usage on/off, display mode, chip value and style, refresh interval, threshold alerts, `agyPath`, and `wslDistro`. Changes apply immediately; paths save with a button or Enter.
+- `Antigravity: Settings` command and a gear button in the usage panel open the settings panel.
+
+### Removed
+
+- **JSON export.** The panel no longer saves snapshots to disk; the feature and its strings are gone.
+- The `agy -p /usage` command is no longer shown in the panel subtitle, refresh callout, or empty state.
+
+### Changed
+
+- The chip value picker now lives in the settings panel; the worker stores it under `chipMetric` as before.
+- `describeSummary` and `statusText` take the display mode; tone stays based on used quota.
+
+## 0.6.0 — 2026-12-02
+
+### Added
+
+- **Optional auto-refresh:** `refreshMinutes` defaults to `0` (manual only). Any other value runs `agy -p /usage` every N minutes while usage is on, and the timer stops when the interval returns to `0`, usage is turned off, or the plugin unloads.
+- **Status-bar chip value:** the panel now picks which window the chip shows — auto (the most-used window) or a pinned group/window. The choice is stored in the plugin's own storage and falls back to auto if that bucket disappears.
+- Panel footer shows the active refresh mode, and the consent screen notes that an interval adds background reads.
+
+### Changed
+
+- `src/parse.mjs` resolves the chip bucket from a metric id; `statusText` and `statusTone` take the pinned metric and fall back to the worst window.
+- README and manifest describe manual-by-default refresh instead of manual-only.
+
 ## 0.5.1 — 2026-12-01
 
 ### Fixed

@@ -8,7 +8,6 @@ import {
   Checkbox,
   EmptyState,
   env,
-  files,
   Heading,
   IconButton,
   plugin,
@@ -16,6 +15,7 @@ import {
   read,
   RelativeTime,
   Row,
+  Select,
   set,
   settings,
   Spinner,
@@ -24,6 +24,7 @@ import {
   type PanelContext
 } from 'orca'
 import { bucketHistory, deltaOf, sparkline } from './history.mjs'
+import { displayPercent } from './parse.mjs'
 import { t } from './i18n.mjs'
 
 type Bucket = {
@@ -56,6 +57,9 @@ type Snapshot = {
   errorKind: ErrorKind | null
   history: HistoryPoint[]
   chipStyle: 'percent' | 'bars'
+  chipMetric: string
+  percentMode: 'used' | 'remaining'
+  refreshMinutes: number
 }
 
 const EMPTY: Snapshot = {
@@ -65,7 +69,10 @@ const EMPTY: Snapshot = {
   error: null,
   errorKind: null,
   history: [],
-  chipStyle: 'percent'
+  chipStyle: 'percent',
+  chipMetric: 'auto',
+  percentMode: 'used',
+  refreshMinutes: 0
 }
 
 const ERROR_KEYS: Record<ErrorKind, string> = {
@@ -81,7 +88,6 @@ const snapshot = atom<Snapshot>(EMPTY)
 const busy = atom(false)
 const showUpdated = atom(false)
 const consentChecked = atom(false)
-const exportError = atom<string | null>(null)
 let updatedTimer: number | undefined
 
 function asSnapshot(value: unknown): Snapshot {
@@ -93,7 +99,13 @@ function asSnapshot(value: unknown): Snapshot {
     error: typeof data.error === 'string' ? data.error : null,
     errorKind: data.errorKind ?? null,
     history: Array.isArray(data.history) ? data.history : [],
-    chipStyle: data.chipStyle === 'bars' ? 'bars' : 'percent'
+    chipStyle: data.chipStyle === 'bars' ? 'bars' : 'percent',
+    chipMetric: typeof data.chipMetric === 'string' && data.chipMetric ? data.chipMetric : 'auto',
+    percentMode: data.percentMode === 'remaining' ? 'remaining' : 'used',
+    refreshMinutes:
+      typeof data.refreshMinutes === 'number' && data.refreshMinutes > 0
+        ? data.refreshMinutes
+        : 0
   }
 }
 
@@ -151,7 +163,6 @@ async function turnOff(): Promise<void> {
     })
     set(consentChecked, false)
     set(showUpdated, false)
-    set(exportError, null)
   } catch (error) {
     set(snapshot, {
       ...read(snapshot),
@@ -161,16 +172,17 @@ async function turnOff(): Promise<void> {
   }
 }
 
-async function exportSnapshot(): Promise<void> {
-  set(exportError, null)
+async function saveChipMetric(value: string): Promise<void> {
+  set(snapshot, { ...read(snapshot), chipMetric: value })
   try {
-    await files.saveAs({
-      suggestedName: t(env.locale, 'exportName'),
-      mimeType: 'application/json',
-      data: JSON.stringify(read(snapshot), null, 2)
-    })
+    const next = asSnapshot(await plugin.request('usage.setChipMetric', { value }))
+    set(snapshot, next)
   } catch (error) {
-    set(exportError, error instanceof Error ? error.message : String(error))
+    set(snapshot, {
+      ...read(snapshot),
+      error: error instanceof Error ? error.message : String(error),
+      errorKind: 'failed'
+    })
   }
 }
 
@@ -258,13 +270,17 @@ function ErrorCallout({
 function BucketRow({
   bucket,
   locale,
-  history
+  history,
+  percentMode
 }: {
   bucket: Bucket
   locale: string
   history: HistoryPoint[]
+  percentMode: 'used' | 'remaining'
 }) {
-  const values = bucketHistory(history, bucket.id, 12)
+  const used = bucketHistory(history, bucket.id, 12)
+  const values = percentMode === 'remaining' ? used.map((value) => 100 - value) : used
+  const displayed = displayPercent(bucket, percentMode)
   const glyphs = sparkline(values)
   const delta = deltaOf(values)
   const days = trendDays(history, bucket.id)
@@ -276,10 +292,12 @@ function BucketRow({
         <Badge tone={toneFor(bucket.usedPercent)}>
           {bucket.usedPercent === 0
             ? t(locale, 'quotaAvailable')
-            : t(locale, 'used', { percent: bucket.usedPercent })}
+            : t(locale, percentMode === 'remaining' ? 'remaining' : 'used', {
+                percent: displayed
+              })}
         </Badge>
       </Row>
-      <Progress label={`${bucket.group} ${title}`} labelHidden value={bucket.usedPercent} />
+      <Progress label={`${bucket.group} ${title}`} labelHidden value={displayed} />
       <Text muted size="xs">
         {bucket.resetsAt !== null && bucket.resetsAt > Date.now() ? (
           <>
@@ -308,7 +326,6 @@ export default function Panel() {
   const loading = read(busy)
   const updated = read(showUpdated)
   const checked = read(consentChecked)
-  const saveError = read(exportError)
 
   if (!data.consented) {
     return (
@@ -316,6 +333,9 @@ export default function Panel() {
         <Heading level={2}>{t(locale, 'title')}</Heading>
         <Callout tone="warning" title={t(locale, 'consentTitle')}>
           <Text size="sm">{t(locale, 'consentBody')}</Text>
+          <Text muted size="xs">
+            {t(locale, 'consentAuto')}
+          </Text>
         </Callout>
         <Checkbox
           label={t(locale, 'consentCheck')}
@@ -343,6 +363,19 @@ export default function Panel() {
   const groups = groupsOf(data.reading?.buckets ?? [])
   const hasReading = groups.length > 0
   const showEmpty = !hasReading && !loading && !data.error
+  const metricOptions: { value: string; label: string }[] = [
+    { value: 'auto', label: t(locale, 'chipMetricAuto') }
+  ]
+  const metricIds = new Set(['auto'])
+  for (const bucket of data.reading?.buckets ?? []) {
+    if (metricIds.has(bucket.id)) continue
+    metricIds.add(bucket.id)
+    metricOptions.push({
+      value: bucket.id,
+      label: `${bucket.group} · ${bucket.windowName ?? bucket.name}`
+    })
+  }
+  const selectedMetric = metricIds.has(data.chipMetric) ? data.chipMetric : 'auto'
 
   return (
     <Stack gap="md">
@@ -357,14 +390,11 @@ export default function Panel() {
           </Text>
         </Stack>
         <Row gap="xs" align="center">
-          <Button
-            variant="ghost"
-            size="xs"
-            icon="download"
-            onPress={() => void exportSnapshot()}
-          >
-            {t(locale, 'export')}
-          </Button>
+          <IconButton
+            icon="settings"
+            label={t(locale, 'openSettings')}
+            onPress={() => void plugin.request('usage.openSettings')}
+          />
           <IconButton
             icon="refresh"
             label={t(locale, 'refreshNow')}
@@ -396,12 +426,14 @@ export default function Panel() {
         />
       ) : null}
 
-      {saveError ? (
-        <Callout tone="warning" title={t(locale, 'export')}>
-          <Text muted size="xs">
-            {saveError}
-          </Text>
-        </Callout>
+      {hasReading ? (
+        <Select
+          label={t(locale, 'chipMetric')}
+          value={selectedMetric}
+          options={metricOptions}
+          disabled={loading}
+          onChange={(value) => void saveChipMetric(value)}
+        />
       ) : null}
 
       {showEmpty ? (
@@ -427,6 +459,7 @@ export default function Panel() {
                     bucket={bucket}
                     locale={locale}
                     history={data.history}
+                    percentMode={data.percentMode}
                   />
                 ))}
               </Stack>
@@ -440,7 +473,9 @@ export default function Panel() {
             {t(locale, 'updated')} <RelativeTime at={data.updatedAt} />
           </Text>
           <Text muted size="xs">
-            {t(locale, 'manualOnly')}
+            {data.refreshMinutes > 0
+              ? t(locale, 'autoEvery', { minutes: data.refreshMinutes })
+              : t(locale, 'manualOnly')}
           </Text>
         </Row>
       ) : null}

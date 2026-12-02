@@ -104,6 +104,19 @@ export function worstBucket(reading) {
   return worst
 }
 
+/**
+ * The bucket the chip shows: the one the person pinned by id, or the worst window when the
+ * pinned bucket is absent (a group renamed or temporarily unmetered).
+ */
+export function bucketForMetric(reading, chipMetric = 'auto') {
+  if (chipMetric && chipMetric !== 'auto') {
+    for (const bucket of reading?.buckets ?? []) {
+      if (bucket.id === chipMetric) return bucket
+    }
+  }
+  return worstBucket(reading)
+}
+
 function windowLabel(bucket) {
   if (bucket.windowMinutes === SESSION_WINDOW_MINUTES) return '5h'
   if (bucket.windowMinutes === WEEKLY_WINDOW_MINUTES) return '7d'
@@ -112,17 +125,25 @@ function windowLabel(bucket) {
 
 /**
  * One line for the status bar tooltip and the command toast, which renders no line breaks:
- * "Gemini 5h: 69% · Gemini 7d: 2% · … · updated 11:52:10".
+ * "Gemini 5h: 69% · Gemini 7d: 2% · … · updated 11:52:10". `remaining` swaps each number
+ * for the headroom left and marks it.
  */
-export function describeSummary(reading, updatedAt) {
+export function describeSummary(reading, updatedAt, percentMode = 'used') {
   if (!reading || reading.buckets.length === 0) return 'Antigravity usage unavailable'
+  const remaining = percentMode === 'remaining'
   const parts = reading.buckets.map((bucket) => {
     const label = windowLabel(bucket)
     const group = bucket.group.replace(/\s+models?$/i, '')
-    return `${group}${label ? ` ${label}` : ''}: ${bucket.usedPercent}%`
+    const value = remaining ? 100 - bucket.usedPercent : bucket.usedPercent
+    return `${group}${label ? ` ${label}` : ''}: ${value}%${remaining ? ' left' : ''}`
   })
   if (updatedAt) parts.push(`updated ${new Date(updatedAt).toLocaleTimeString()}`)
   return parts.join(' · ')
+}
+
+/** The number the UI shows for a bucket: used percent, or the remaining headroom. */
+export function displayPercent(bucket, percentMode = 'used') {
+  return percentMode === 'remaining' ? 100 - bucket.usedPercent : bucket.usedPercent
 }
 
 const BAR_SEGMENTS = 8
@@ -130,17 +151,20 @@ const BAR_FILLED = '▰'
 const BAR_EMPTY = '▱'
 
 /**
- * Status bar text: the worst window only, so the chip stays short.
- * `percent` shows `AG 62%`; `bars` shows an eight-segment gauge of the same bucket.
+ * Status bar text: one window only, so the chip stays short. `chipMetric` pins a bucket id;
+ * `auto` picks the worst window. `percentMode` shows used percent or headroom left.
+ * `percent` shows `AG 62%` (`AG 38% left` in remaining mode); `bars` fills to the same number.
  */
-export function statusText(reading, chipStyle = 'percent') {
-  const worst = worstBucket(reading)
-  if (!worst) return 'AG ...'
+export function statusText(reading, chipStyle = 'percent', chipMetric = 'auto', percentMode = 'used') {
+  const bucket = bucketForMetric(reading, chipMetric)
+  if (!bucket) return 'AG ...'
+  const remaining = percentMode === 'remaining'
+  const percent = remaining ? 100 - bucket.usedPercent : bucket.usedPercent
   if (chipStyle === 'bars') {
-    const filled = Math.min(BAR_SEGMENTS, Math.max(0, Math.round((worst.usedPercent / 100) * BAR_SEGMENTS)))
+    const filled = Math.min(BAR_SEGMENTS, Math.max(0, Math.round((percent / 100) * BAR_SEGMENTS)))
     return `${BAR_FILLED.repeat(filled)}${BAR_EMPTY.repeat(BAR_SEGMENTS - filled)}`
   }
-  return `AG ${worst.usedPercent}%`
+  return `AG ${percent}%${remaining ? ' left' : ''}`
 }
 
 const ERROR_PATTERNS = [
@@ -162,11 +186,11 @@ export function classifyError(message) {
   return 'failed'
 }
 
-export function statusTone(reading) {
-  const worst = worstBucket(reading)
-  if (!worst) return 'neutral'
-  if (worst.usedPercent >= 95) return 'danger'
-  if (worst.usedPercent >= 80) return 'warning'
+export function statusTone(reading, chipMetric = 'auto') {
+  const bucket = bucketForMetric(reading, chipMetric)
+  if (!bucket) return 'neutral'
+  if (bucket.usedPercent >= 95) return 'danger'
+  if (bucket.usedPercent >= 80) return 'warning'
   return 'neutral'
 }
 
