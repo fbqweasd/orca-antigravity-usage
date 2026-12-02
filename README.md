@@ -202,7 +202,7 @@ src/parse.mjs         envelope parsing, error classification, chip text
 src/panel.tsx         single panel (quota cards, trends, inline settings)
 src/i18n.mjs          en / ko / ja / zh strings
 src/history.mjs       sparkline and history helpers
-test/                 36 tests, no agy runs
+test/                 35 tests, no agy runs
 ```
 
 ```sh
