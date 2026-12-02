@@ -8,7 +8,7 @@
 
 Antigravity quota in Orca: a status-bar chip and a sidebar panel for **Google Antigravity (`agy`)**.
 Four windows — Gemini and Claude/GPT, 5-hour and weekly — with reset countdowns, history
-sparklines, threshold alerts, used or remaining percentages, and a settings panel.
+sparklines, threshold alerts, used or remaining percentages, and inline settings.
 
 ```
 AG 62%          ← worst window at a glance (or an eight-segment bar)
@@ -20,7 +20,6 @@ Click the chip to refresh once and open the panel:
 
 - **Manual by default.** `agy` runs when you click the chip, press Refresh, or run the refresh
   command. Set `refreshMinutes` to refresh on an interval instead; nothing runs at startup.
-- **Consent first.** Nothing runs at all until you accept the risk in the panel.
 - **Choose the chip value.** Show the most-used window automatically, or pin one window from the
   panel.
 - **History stays local.** Readings are kept in Orca's plugin storage for up to seven days.
@@ -30,7 +29,7 @@ Click the chip to refresh once and open the panel:
 
 By default the worker reads only when you ask. `refreshMinutes` adds an interval on top of that:
 the worker runs `agy -p /usage` every N minutes while usage is on, and stops the timer as soon as
-you set it back to `0`, turn usage off, or disable the plugin.
+you set it back to `0` or disable the plugin.
 
 Orca's built-in meter reads the same command. As of 2026-12-01, Google's Antigravity terms permit
 running the unmodified harness through supported interfaces, including the CLI in headless mode
@@ -46,13 +45,11 @@ panel, local history, and a manual-by-default mode.
   percentage, reset countdown, 12-point sparkline and change since the previous read.
 - Manual refresh by default; `refreshMinutes` refreshes on an interval you choose.
 - Click the chip to refresh once and open the panel in the right sidebar.
-- Explicit consent gate; turning usage off clears the reading immediately.
 - Targeted errors for a missing `agy`, a signed-out CLI, rate limiting, an old `agy`, and parse
   failures.
 - Optional desktop notification at 80% and 95%, once per window and reset.
 - Used or remaining percentages in the chip, panel badges, progress bars, and sparklines.
-- **Settings panel**: refresh interval, used/remaining mode, chip value and style, alerts, and CLI
-  paths in one window.
+- **Inline settings** behind the gear: used/remaining mode, chip value and style, refresh interval, alerts, and CLI paths.
 - WSL support on Windows (`wslDistro`).
 - Panel in English, Korean, Japanese, and Simplified Chinese (follows Orca's UI language).
 - Zero dependencies; the worker is plain Node ESM and the panel has no build step.
@@ -92,31 +89,26 @@ storage, and desktop notifications. It reads no files outside its settings and s
 ### First run
 
 1. Click `AG —` in the status bar (or open the **Antigravity Usage** panel).
-2. Read the consent screen and tick **I understand and want to read my quota**.
-3. Press **Turn on usage**. The first read happens immediately.
+2. Press the refresh button. The first read happens immediately.
 
-![Consent screen](assets/consent.png)
-
-Turn usage off at any time from the panel footer or `riskAccepted` in **Settings → Plugins**.
-Turning it off clears the chip and the cached reading.
+There is no separate consent screen and no second settings tab.
 
 ## Settings
 
-**Settings → Plugins → Antigravity Usage**
+**Settings → Plugins → Antigravity Usage**, or the gear in the plugin panel
 
 | Setting | Default | Notes |
 | --- | --- | --- |
 | `agyPath` | `agy` | Command name on `PATH`, or an absolute path. Use an absolute path when Orca does not inherit the shell that can find `agy`. |
 | `wslDistro` | _(empty)_ | Windows only. Runs `wsl.exe -d <distro> -- agy …` so the CLI's WSL login is used. |
-| `riskAccepted` | `false` | The consent gate. While off, no `agy` command runs. |
 | `refreshMinutes` | `0` | `0` = manual refresh only. Any other value refreshes every N minutes while usage is on (1–1440; 5–60 is a safe range). |
 | `notifyThresholds` | `true` | Desktop notification when a read finds a window at or above 80% or 95%, once per window and reset. |
 | `chipStyle` | `percent` | `percent` shows `AG 62%`; `bars` shows `▰▰▰▰▱▱▱▱`. |
 | `percentMode` | `used` | `used` shows spent quota; `remaining` shows headroom (`AG 38% left`). |
 
-The **Antigravity Usage Settings** panel exposes every option directly; the same values also appear
-under Settings → Plugins. The chip value is chosen there: **Auto** shows the most-used window, or
-pin one group/window. The choice is stored in the plugin's own storage so it survives restarts.
+The gear in the panel opens the same options inline; the values also appear under Settings →
+Plugins. The chip value is chosen there: **Auto** shows the most-used window, or pin one
+group/window. The choice is stored in the plugin's own storage so it survives restarts.
 
 ## How it works
 
@@ -192,7 +184,6 @@ network traffic is what `agy` itself sends to Google during a read you requested
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Chip is missing | Plugin disabled, item hidden, or Orca < 1.4.280 | Enable it in Settings → Plugins and check status-bar visibility |
-| Consent screen returns after update | `riskAccepted` reset or approval changed | Accept again; nothing runs until then |
 | Panel is blank or shows an error | Panel request failed | `orca plugin logs fbqweasd.antigravity-usage`; reload the panel from the activity bar |
 | `AG —` after accepting | `agy` missing/signed out | See [Errors](#errors) |
 | Panel language is wrong | Orca UI language | Change Orca's language; the panel follows `env.locale` |
@@ -205,11 +196,10 @@ Logs: `orca plugin logs fbqweasd.antigravity-usage`.
 
 ```
 orca-plugin.json      manifest (trusted-worker, panel, commands, chip, settings, capabilities)
-src/main.mjs          worker: consent gate, agy spawn (local/WSL), history, alerts
+src/main.mjs          worker: agy spawn (local/WSL), history, alerts, timers
 src/command.mjs       pure argv builder for agy and WSL
 src/parse.mjs         envelope parsing, error classification, chip text
-src/panel.tsx         usage panel (consent, cards, trends, chip picker)
-src/settings-panel.tsx  settings panel (display, refresh, alerts, paths)
+src/panel.tsx         single panel (quota cards, trends, inline settings)
 src/i18n.mjs          en / ko / ja / zh strings
 src/history.mjs       sparkline and history helpers
 test/                 36 tests, no agy runs
@@ -237,10 +227,9 @@ Orca에서 Google Antigravity(`agy`)의 5시간/주간 쿼터를 보여주는 �
 
 - **기본 수동, 선택적 자동**: 칩 클릭, 패널 새로고침, 명령을 실행할 때만 `agy`가 돕니다.
   `refreshMinutes`를 0보다 크게 지정하면 사용량이 켜져 있는 동안 그 주기마다 자동으로 읽습니다.
-- **동의 게이트**: 패널에서 위험을 확인하고 켜기 전에는 아무 것도 실행하지 않습니다.
 - **칩 표시값 선택**: 패널에서 자동(가장 많이 사용한 창) 또는 특정 그룹/창을 골라 표시합니다.
 - **사용량/남은 양 선택**: 칩, 패널 배지, 진행 바, 스파크라인을 사용량 또는 남은 양 기준으로 표시합니다.
-- **설정 창**: 새로 고침 주기, 표시 기준, 칩 스타일, 알림, CLI 경로를 한 화면에서 바꿉니다.
+- **패널 내 설정**: 톱니 버튼으로 표시 기준, 칩 스타일, 새로 고침 주기, 알림, CLI 경로를 같은 패널에서 바꿉니다.
 - **기록/알림**: 최근 7일 추세 스파크라인, 80%·95% 알림(선택).
 - **WSL 지원**: Windows에서 `wslDistro`를 지정하면 WSL 안의 `agy`를 사용합니다.
 - **다국어**: Orca UI 언어에 따라 영어/한국어/일본어/중국어 패널.
@@ -252,9 +241,8 @@ orca plugin install fbqweasd/orca-antigravity-usage
 ```
 
 - `agy >= 1.1.11`이 Orca와 같은 머신(또는 지정한 WSL 배포판)에 설치·로그인되어 있어야 합니다.
-- **Antigravity Usage Settings** 패널에서 `agyPath`, `wslDistro`, `riskAccepted`, `refreshMinutes`,
-  `notifyThresholds`, `chipStyle`, `percentMode`와 칩 표시값을 바꿀 수 있습니다. 같은 값은
-  Settings → Plugins에도 나타납니다.
+- 패널의 톱니 버튼에서 `agyPath`, `wslDistro`, `refreshMinutes`, `notifyThresholds`, `chipStyle`,
+  `percentMode`와 칩 표시값을 바꿀 수 있습니다. 같은 값은 Settings → Plugins에도 나타납니다.
 - **정책**: 2026-12-01 개정된 Antigravity 약관은 수정하지 않은 CLI의 헤드리스 실행(`agy -p`)과
   서드파티 UI 래핑을 허용합니다. OAuth 자격 증명 직접 사용, 모델 프록시화, 계정 풀링은 여전히
   금지이며 위반 시 Antigravity 접근만 정지될 수 있습니다.

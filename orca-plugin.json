@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "antigravity-usage",
   "name": "Antigravity Usage",
-  "version": "0.7.0",
-  "description": "Antigravity (agy) quota in Orca: status-bar chip, usage and settings panels, used or remaining display, trends, and optional interval refresh.",
+  "version": "0.8.0",
+  "description": "Antigravity (agy) quota in Orca: a single status-bar chip and panel with quota cards, inline settings, used or remaining display, trends, and optional interval refresh.",
   "license": "MIT",
   "author": {
     "name": "fbqweasd",
@@ -37,13 +37,6 @@
         "icon": "gauge",
         "entry": "src/panel.tsx",
         "ui": "components"
-      },
-      {
-        "id": "settings",
-        "title": "Antigravity Usage Settings",
-        "icon": "settings",
-        "entry": "src/settings-panel.tsx",
-        "ui": "components"
       }
     ],
     "commands": [
@@ -54,10 +47,6 @@
       {
         "id": "antigravityUsage.details",
         "title": "Antigravity: Show quota details"
-      },
-      {
-        "id": "antigravityUsage.settings",
-        "title": "Antigravity: Settings"
       }
     ],
     "statusBarItems": [
@@ -84,13 +73,6 @@
         "description": "Run agy inside this WSL distribution instead of Windows. Leave empty to run agy on Windows.",
         "type": "string",
         "default": ""
-      },
-      {
-        "key": "riskAccepted",
-        "title": "I understand the risk",
-        "description": "Google does not support reading Antigravity quota from third-party apps on consumer plans. Until this is on, the plugin runs no agy command.",
-        "type": "boolean",
-        "default": false
       },
       {
         "key": "refreshMinutes",
@@ -149,11 +131,6 @@
       "path": "assets/panel-loaded.png",
       "alt": "Panel with four Antigravity quota windows, reset countdowns and trends",
       "caption": "Four windows with reset countdowns and trends"
-    },
-    {
-      "path": "assets/consent.png",
-      "alt": "Consent screen shown before the first agy read",
-      "caption": "Consent gate before anything runs"
     }
   ]
 }

@@ -18,9 +18,7 @@ const RUN_TIMEOUT_MS = 30_000
 const MAX_OUTPUT_BYTES = 512 * 1024
 const ITEM_ID = 'quota'
 const PANEL_ID = 'quota'
-const SETTINGS_PANEL_ID = 'settings'
 
-const CONSENT_MESSAGE = 'Antigravity usage is off until you accept the risk'
 const HISTORY_KEY = 'history'
 const NOTIFIED_KEY = 'notified'
 const CHIP_METRIC_KEY = 'chipMetric'
@@ -35,7 +33,6 @@ let lastReading = null
 let lastError = null
 let lastErrorKind = null
 let lastUpdatedAt = 0
-let consented = false
 let chipStyle = 'percent'
 let chipMetric = 'auto'
 let chipMetricLoaded = false
@@ -56,7 +53,6 @@ export default async function activate(orca, options = {}) {
   lastError = null
   lastErrorKind = null
   lastUpdatedAt = 0
-  consented = false
   chipStyle = 'percent'
   chipMetric = 'auto'
   chipMetricLoaded = false
@@ -72,12 +68,10 @@ export default async function activate(orca, options = {}) {
   runUsage = options.runAgy ?? runAgy
 
   await ensureChipMetric()
-  const settings = await readSettings()
-  applyConsent(settings)
+  applySettings(await readSettings())
 
   orca.commands.register('antigravityUsage.refresh', async () => {
     await refresh()
-    if (lastErrorKind === 'consent') return lastError
     return lastError
       ? `Antigravity usage failed: ${lastError}`
       : `Antigravity usage refreshed at ${new Date(lastUpdatedAt).toLocaleTimeString()}`
@@ -86,7 +80,6 @@ export default async function activate(orca, options = {}) {
   orca.commands.register('antigravityUsage.details', async () => {
     await refresh()
     openPanel(PANEL_ID)
-    if (!consented) return lastError ?? CONSENT_MESSAGE
     const summary = describeSummary(lastReading, lastUpdatedAt, percentMode)
     return lastReading && lastError
       ? `${summary} · last refresh failed: ${lastError}`
@@ -95,16 +88,12 @@ export default async function activate(orca, options = {}) {
         : `Antigravity usage unavailable: ${lastError ?? 'no reading yet'}`
   })
 
-  orca.commands.register('antigravityUsage.settings', async () => {
-    openPanel(SETTINGS_PANEL_ID)
-  })
-
   // Open the "Antigravity Usage" panel for the four bars; the toast has one line only.
   orca.panels.handle('usage.snapshot', async (input) => {
     if (input && input.refresh === true) {
       await refresh()
     } else {
-      applyConsent(await readSettings())
+      applySettings(await readSettings())
     }
     return snapshot()
   })
@@ -118,15 +107,10 @@ export default async function activate(orca, options = {}) {
     return snapshot()
   })
 
-  orca.panels.handle('usage.openSettings', async () => {
-    openPanel(SETTINGS_PANEL_ID)
-    return { ok: true }
-  })
-
   // Consent and chip style apply as soon as they change in Settings, without a click.
   orca.settings.onDidChange(async () => {
     try {
-      applyConsent(await readSettings())
+      applySettings(await readSettings())
       await updateStatusBar()
       try {
         await orcaRef.panels.post('usage.changed', await snapshot())
@@ -150,7 +134,6 @@ async function readSettings() {
   return {
     agyPath: agyPath || 'agy',
     wslDistro,
-    riskAccepted: values.riskAccepted === true,
     notifyThresholds: values.notifyThresholds !== false,
     chipStyle: values.chipStyle === 'bars' ? 'bars' : 'percent',
     percentMode: values.percentMode === 'remaining' ? 'remaining' : 'used',
@@ -161,29 +144,17 @@ async function readSettings() {
   }
 }
 
-/** Consent is checked before every agy run; without it nothing is read or kept. */
-function applyConsent(settings) {
-  consented = settings.riskAccepted
+/** Settings apply as soon as they change; no read is triggered here. */
+function applySettings(settings) {
   chipStyle = settings.chipStyle
   percentMode = settings.percentMode
   refreshMinutes = settings.refreshMinutes
   scheduleRefresh()
-  if (consented) {
-    if (lastErrorKind === 'consent') {
-      lastError = null
-      lastErrorKind = null
-    }
-    return
-  }
-  lastReading = null
-  lastError = CONSENT_MESSAGE
-  lastErrorKind = 'consent'
-  lastUpdatedAt = 0
 }
 
-/** One timer for the active interval; consent off, 0 minutes, or a new interval clears it. */
+/** One timer for the active interval; 0 minutes or a new interval clears it. */
 function scheduleRefresh() {
-  const next = consented ? refreshMinutes : 0
+  const next = refreshMinutes
   if (next === timerMinutes && (next === 0 || refreshTimer)) return
   stopRefreshTimer()
   timerMinutes = next
@@ -204,22 +175,20 @@ async function refresh() {
   if (inflight) return inflight
   const run = (async () => {
     const settings = await readSettings()
-    applyConsent(settings)
+    applySettings(settings)
 
-    if (consented) {
-      const result = await runUsage(settings)
-      if (result.ok) {
-        lastReading = result.reading
-        lastError = null
-        lastErrorKind = null
-        lastUpdatedAt = Date.now()
-        await recordHistory(lastUpdatedAt)
-        if (settings.notifyThresholds) await notifyThresholds(result.reading)
-      } else {
-        lastError = result.error
-        lastErrorKind = classifyError(result.error)
-        lastUpdatedAt = Date.now()
-      }
+    const result = await runUsage(settings)
+    if (result.ok) {
+      lastReading = result.reading
+      lastError = null
+      lastErrorKind = null
+      lastUpdatedAt = Date.now()
+      await recordHistory(lastUpdatedAt)
+      if (settings.notifyThresholds) await notifyThresholds(result.reading)
+    } else {
+      lastError = result.error
+      lastErrorKind = classifyError(result.error)
+      lastUpdatedAt = Date.now()
     }
 
     await updateStatusBar()
@@ -300,7 +269,6 @@ function runAgy(settings) {
 async function snapshot() {
   await ensureHistory()
   return {
-    consented,
     reading: lastReading,
     updatedAt: lastUpdatedAt,
     error: lastError,
@@ -319,11 +287,9 @@ async function updateStatusBar() {
     : 'AG —'
   const tone = lastReading
     ? statusTone(lastReading, chipMetric)
-    : lastErrorKind === 'consent'
-      ? 'neutral'
-      : lastError
-        ? 'warning'
-        : 'neutral'
+    : lastError
+      ? 'warning'
+      : 'neutral'
   const updated = lastUpdatedAt ? new Date(lastUpdatedAt).toLocaleTimeString() : ''
   const tooltip = clampTooltip(
     lastReading

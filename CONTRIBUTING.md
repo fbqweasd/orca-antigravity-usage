@@ -18,11 +18,10 @@ The plugin has no build step and no dependencies. `src/panel.tsx` is transpiled 
 | Path | Role |
 | --- | --- |
 | `orca-plugin.json` | Manifest: panel, commands, status-bar chip, settings, capabilities |
-| `src/main.mjs` | Worker: consent gate, agy spawn (local or WSL), history, alerts |
+| `src/main.mjs` | Worker: agy spawn (local or WSL), history, alerts, timers |
 | `src/command.mjs` | Pure argv builder for agy and WSL |
 | `src/parse.mjs` | JSON envelope parsing, error classification, chip text |
 | `src/panel.tsx` | Usage components panel |
-| `src/settings-panel.tsx` | Settings components panel |
 | `src/i18n.mjs` | en/ko/ja/zh strings |
 | `src/history.mjs` | Sparkline and bucket history helpers |
 | `test/` | `node --test`, no agy runs |

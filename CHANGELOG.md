@@ -4,6 +4,14 @@ All notable changes to this plugin. The community directory lists the newest `vX
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-02
+
+### Changed
+
+- **One panel.** Settings now open inline behind the gear in the usage panel; the separate settings panel and its command are gone, so no extra tab is taken.
+- **No consent gate.** The plugin reads on the first refresh instead of showing a confirmation screen, and reopening the panel never asks again. The old `riskAccepted` setting is ignored.
+- The panel is shorter: no subtitle, no turn-off footer, and no consent copy. Empty state is just **No reading yet** plus Refresh.
+
 ## 0.7.0 — 2026-12-02
 
 ### Added

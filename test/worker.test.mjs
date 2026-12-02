@@ -5,8 +5,6 @@ import assert from 'node:assert/strict'
 // tests assert the unread chip, then exercise explicit refresh, consent, history,
 // notifications, panel snapshots and the chip click.
 
-const CONSENT_MESSAGE = 'Antigravity usage is off until you accept the risk'
-
 const READING = {
   buckets: [
     {
@@ -87,7 +85,7 @@ function lastStatus(orca) {
   return orca.calls.filter((call) => call.method === 'statusBar.update').at(-1).params
 }
 
-test('consent gate: nothing runs until the risk is accepted', async () => {
+test('activation runs no agy; a refresh reads immediately', async () => {
   const runs = []
   const orca = createStubOrca()
   const worker = await import('../src/main.mjs')
@@ -108,11 +106,10 @@ test('consent gate: nothing runs until the risk is accepted', async () => {
 
   const initial = await orca.panelHandlers.get('usage.snapshot')({})
   assert.deepEqual(initial, {
-    consented: false,
     reading: null,
     updatedAt: 0,
-    error: CONSENT_MESSAGE,
-    errorKind: 'consent',
+    error: null,
+    errorKind: null,
     history: [],
     chipStyle: 'percent',
     chipMetric: 'auto',
@@ -120,28 +117,20 @@ test('consent gate: nothing runs until the risk is accepted', async () => {
     refreshMinutes: 0
   })
 
-  assert.equal(await orca.handlers.get('antigravityUsage.refresh')(), CONSENT_MESSAGE)
-  assert.equal(runs.length, 0, 'agy ran without consent')
+  assert.equal(runs.length, 0, 'agy ran at startup')
+  assert.match(await orca.handlers.get('antigravityUsage.refresh')(), /refreshed/)
+  assert.equal(runs.length, 1)
 
   const after = await orca.panelHandlers.get('usage.snapshot')({})
-  assert.equal(after.errorKind, 'consent')
-  assert.equal(after.updatedAt, 0)
-  assert.equal(after.reading, null)
-  assert.equal(lastStatus(orca).tone, 'neutral')
+  assert.equal(after.reading.buckets.length, 2)
+  assert.equal(lastStatus(orca).text, 'AG 96%')
 
-  const details = await orca.handlers.get('antigravityUsage.details')()
-  assert.equal(details, CONSENT_MESSAGE)
+  assert.match(await orca.handlers.get('antigravityUsage.details')(), /Gemini/)
   assert.equal(opened, 1)
-  assert.equal(runs.length, 0)
-
-  const posts = orca.calls.filter((call) => call.method === 'panels.post')
-  assert.ok(posts.length > 0)
-  assert.equal(posts.at(-1).params.name, 'usage.changed')
-  assert.equal(posts.at(-1).params.payload.errorKind, 'consent')
 })
 
 test('manual mode: no agy on activation; a failed refresh is classified', async () => {
-  const orca = createStubOrca({ settings: { riskAccepted: true } })
+  const orca = createStubOrca()
   const worker = await import('../src/main.mjs')
 
   let opened = 0
@@ -160,7 +149,6 @@ test('manual mode: no agy on activation; a failed refresh is classified', async 
 
   const initial = await orca.panelHandlers.get('usage.snapshot')({})
   assert.deepEqual(initial, {
-    consented: true,
     reading: null,
     updatedAt: 0,
     error: null,
@@ -191,7 +179,7 @@ test('manual mode: no agy on activation; a failed refresh is classified', async 
 
 test('success records history, draws bars and notifies once per threshold', async () => {
   const orca = createStubOrca({
-    settings: { riskAccepted: true, chipStyle: 'bars', notifyThresholds: true }
+    settings: { chipStyle: 'bars', notifyThresholds: true }
   })
   const worker = await import('../src/main.mjs')
 
@@ -204,7 +192,6 @@ test('success records history, draws bars and notifies once per threshold', asyn
   })
 
   const first = await orca.panelHandlers.get('usage.snapshot')({ refresh: true })
-  assert.equal(first.consented, true)
   assert.equal(first.error, null)
   assert.equal(first.errorKind, null)
   assert.ok(first.updatedAt > 0)
@@ -252,7 +239,7 @@ test('history is loaded once, prunes older than seven days and keeps 200 points'
     at: index === 0 ? old : recent + index,
     buckets: [{ id: 'gemini-5h', usedPercent: 1 }]
   }))
-  const orca = createStubOrca({ settings: { riskAccepted: true }, storage: { history: stored } })
+  const orca = createStubOrca({ storage: { history: stored } })
   const worker = await import('../src/main.mjs')
 
   await worker.default(orca, { runAgy: async () => ({ ok: true, reading: READING }) })
@@ -271,44 +258,37 @@ test('history is loaded once, prunes older than seven days and keeps 200 points'
   assert.equal(historyWrites.at(-1).params.value.length, 200)
 })
 
-test('settings changes apply immediately: revoking consent clears the reading and posts', async () => {
-  const settings = { riskAccepted: true, chipStyle: 'bars' }
+test('settings changes apply immediately without clearing the reading', async () => {
+  const settings = { chipStyle: 'bars' }
   const orca = createStubOrca({ settings })
   const worker = await import('../src/main.mjs')
 
   await worker.default(orca, { runAgy: async () => ({ ok: true, reading: READING }) })
 
   const loaded = await orca.panelHandlers.get('usage.snapshot')({ refresh: true })
-  assert.equal(loaded.consented, true)
   assert.ok(loaded.reading)
   assert.equal(lastStatus(orca).text, '▰▰▰▰▰▰▰▰')
 
   assert.equal(orca.settingsListeners.length, 1, 'no settings subscription')
-  settings.riskAccepted = false
-  await orca.settingsListeners[0]({ key: 'riskAccepted' })
+  settings.chipStyle = 'percent'
+  settings.percentMode = 'remaining'
+  await orca.settingsListeners[0]({ key: 'chipStyle' })
 
   const after = await orca.panelHandlers.get('usage.snapshot')({})
-  assert.equal(after.consented, false)
-  assert.equal(after.reading, null)
-  assert.equal(after.updatedAt, 0)
-  assert.equal(after.error, CONSENT_MESSAGE)
-  assert.equal(after.errorKind, 'consent')
-  assert.equal(lastStatus(orca).text, 'AG —')
-  assert.equal(lastStatus(orca).tone, 'neutral')
+  assert.ok(after.reading)
+  assert.equal(after.percentMode, 'remaining')
+  assert.equal(lastStatus(orca).text, 'AG 4% left')
 
   const posts = orca.calls.filter(
     (call) => call.method === 'panels.post' && String(call.params.name) === 'usage.changed'
   )
   assert.ok(posts.length > 0)
-  const payload = posts.at(-1).params.payload
-  assert.equal(payload.consented, false)
-  assert.equal(payload.reading, null)
-  assert.equal(payload.errorKind, 'consent')
+  assert.ok(posts.at(-1).params.payload.reading)
 })
 
 test('chip metric pins one bucket, persists it and falls back to auto', async () => {
   const orca = createStubOrca({
-    settings: { riskAccepted: true },
+
     storage: { chipMetric: 'gemini-7d' }
   })
   const worker = await import('../src/main.mjs')
@@ -340,7 +320,7 @@ test('chip metric pins one bucket, persists it and falls back to auto', async ()
 test('auto refresh runs on the configured interval and stops on deactivate', async () => {
   mock.timers.enable({ apis: ['setInterval'] })
   try {
-    const orca = createStubOrca({ settings: { riskAccepted: true, refreshMinutes: 1 } })
+    const orca = createStubOrca({ settings: { refreshMinutes: 1 } })
     const worker = await import('../src/main.mjs')
     const flush = async () => {
       for (let index = 0; index < 10; index += 1) {
@@ -379,7 +359,7 @@ test('auto refresh runs on the configured interval and stops on deactivate', asy
 })
 
 test('percent mode can show the headroom left', async () => {
-  const orca = createStubOrca({ settings: { riskAccepted: true, percentMode: 'remaining' } })
+  const orca = createStubOrca({ settings: { percentMode: 'remaining' } })
   const worker = await import('../src/main.mjs')
 
   await worker.default(orca, { runAgy: async () => ({ ok: true, reading: READING }) })
@@ -389,17 +369,5 @@ test('percent mode can show the headroom left', async () => {
   assert.equal(lastStatus(orca).text, 'AG 4% left')
   assert.equal(lastStatus(orca).tone, 'danger')
 
-  await worker.deactivate()
-})
-
-test('settings command opens the settings panel', async () => {
-  const orca = createStubOrca()
-  const worker = await import('../src/main.mjs')
-  const opened = []
-
-  await worker.default(orca, { openPanel: (id) => opened.push(id) })
-  await orca.handlers.get('antigravityUsage.settings')()
-
-  assert.deepEqual(opened, ['settings'])
   await worker.deactivate()
 })

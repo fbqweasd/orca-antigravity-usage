@@ -1,17 +1,19 @@
-// Components panel: a consent gate, one card per quota window, and history sparklines.
+// One panel: quota cards, plus settings shown inline behind the gear. No consent screen.
 import {
   atom,
   Badge,
   Button,
   Callout,
   Card,
-  Checkbox,
+  Collapsible,
   EmptyState,
   env,
   Heading,
   IconButton,
+  Input,
   plugin,
   Progress,
+  RadioGroup,
   read,
   RelativeTime,
   Row,
@@ -20,6 +22,7 @@ import {
   settings,
   Spinner,
   Stack,
+  Switch,
   Text,
   type PanelContext
 } from 'orca'
@@ -41,16 +44,9 @@ type HistoryPoint = {
   buckets: { id: string; usedPercent: number }[]
 }
 
-type ErrorKind =
-  | 'consent'
-  | 'missing'
-  | 'signed-out'
-  | 'rate-limit'
-  | 'old-version'
-  | 'failed'
+type ErrorKind = 'missing' | 'signed-out' | 'rate-limit' | 'old-version' | 'failed'
 
 type Snapshot = {
-  consented: boolean
   reading: { buckets: Bucket[] } | null
   updatedAt: number
   error: string | null
@@ -62,8 +58,16 @@ type Snapshot = {
   refreshMinutes: number
 }
 
+type Values = {
+  agyPath: string
+  wslDistro: string
+  notifyThresholds: boolean
+  refreshMinutes: number
+  chipStyle: 'percent' | 'bars'
+  percentMode: 'used' | 'remaining'
+}
+
 const EMPTY: Snapshot = {
-  consented: false,
   reading: null,
   updatedAt: 0,
   error: null,
@@ -75,8 +79,18 @@ const EMPTY: Snapshot = {
   refreshMinutes: 0
 }
 
+const DEFAULT_VALUES: Values = {
+  agyPath: 'agy',
+  wslDistro: '',
+  notifyThresholds: true,
+  refreshMinutes: 0,
+  chipStyle: 'percent',
+  percentMode: 'used'
+}
+
+const REFRESH_PRESETS = [0, 1, 5, 10, 15, 30, 60, 120, 240, 480, 1440]
+
 const ERROR_KEYS: Record<ErrorKind, string> = {
-  consent: 'errorConsent',
   missing: 'errorMissing',
   'signed-out': 'errorSignedOut',
   'rate-limit': 'errorRateLimit',
@@ -85,15 +99,20 @@ const ERROR_KEYS: Record<ErrorKind, string> = {
 }
 
 const snapshot = atom<Snapshot>(EMPTY)
+const values = atom<Values>(DEFAULT_VALUES)
 const busy = atom(false)
 const showUpdated = atom(false)
-const consentChecked = atom(false)
+const showSettings = atom(false)
+const saved = atom(false)
+const saveError = atom<string | null>(null)
+const agyPathDraft = atom('agy')
+const wslDraft = atom('')
 let updatedTimer: number | undefined
+let savedTimer: number | undefined
 
 function asSnapshot(value: unknown): Snapshot {
   const data = (value ?? {}) as Partial<Snapshot>
   return {
-    consented: data.consented === true,
     reading: data.reading ?? null,
     updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : 0,
     error: typeof data.error === 'string' ? data.error : null,
@@ -105,8 +124,29 @@ function asSnapshot(value: unknown): Snapshot {
     refreshMinutes:
       typeof data.refreshMinutes === 'number' && data.refreshMinutes > 0
         ? data.refreshMinutes
+        : 0,
+    chipStyle: data.chipStyle === 'bars' ? 'bars' : 'percent',
+    percentMode: data.percentMode === 'remaining' ? 'remaining' : 'used'
+  }
+}
+
+function asValues(value: unknown): Values {
+  const data = (value ?? {}) as Partial<Values>
+  return {
+    agyPath: typeof data.agyPath === 'string' ? data.agyPath : DEFAULT_VALUES.agyPath,
+    wslDistro: typeof data.wslDistro === 'string' ? data.wslDistro : DEFAULT_VALUES.wslDistro,
+    notifyThresholds: data.notifyThresholds !== false,
+    refreshMinutes:
+      typeof data.refreshMinutes === 'number' && data.refreshMinutes > 0
+        ? data.refreshMinutes
         : 0
   }
+}
+
+function flashSaved(): void {
+  set(saved, true)
+  clearTimeout(savedTimer)
+  savedTimer = setTimeout(() => set(saved, false), 2000)
 }
 
 function showUpdatedBadge(): void {
@@ -132,68 +172,51 @@ async function load(refresh = false): Promise<void> {
   }
 }
 
-async function enable(): Promise<void> {
-  set(busy, true)
+async function loadValues(): Promise<void> {
   try {
-    await settings.set('riskAccepted', true)
-    set(consentChecked, false)
-    await load(true)
+    const next = asValues(await settings.get())
+    set(values, next)
+    set(agyPathDraft, next.agyPath)
+    set(wslDraft, next.wslDistro)
   } catch (error) {
-    set(snapshot, {
-      ...read(snapshot),
-      error: error instanceof Error ? error.message : String(error),
-      errorKind: 'failed'
-    })
-  } finally {
-    set(busy, false)
+    set(saveError, error instanceof Error ? error.message : String(error))
   }
 }
 
-async function turnOff(): Promise<void> {
+async function saveSetting<K extends keyof Values>(key: K, value: Values[K]): Promise<void> {
+  set(values, { ...read(values), [key]: value })
+  set(saveError, null)
   try {
-    await settings.set('riskAccepted', false)
-    set(snapshot, {
-      ...read(snapshot),
-      consented: false,
-      reading: null,
-      updatedAt: 0,
-      error: null,
-      errorKind: null,
-      history: []
-    })
-    set(consentChecked, false)
-    set(showUpdated, false)
+    await settings.set(key, value)
+    flashSaved()
   } catch (error) {
-    set(snapshot, {
-      ...read(snapshot),
-      error: error instanceof Error ? error.message : String(error),
-      errorKind: 'failed'
-    })
+    set(saveError, error instanceof Error ? error.message : String(error))
   }
+}
+
+async function savePaths(): Promise<void> {
+  await saveSetting('agyPath', read(agyPathDraft).trim() || 'agy')
+  await saveSetting('wslDistro', read(wslDraft).trim())
 }
 
 async function saveChipMetric(value: string): Promise<void> {
   set(snapshot, { ...read(snapshot), chipMetric: value })
   try {
-    const next = asSnapshot(await plugin.request('usage.setChipMetric', { value }))
-    set(snapshot, next)
+    set(snapshot, asSnapshot(await plugin.request('usage.setChipMetric', { value })))
+    flashSaved()
   } catch (error) {
-    set(snapshot, {
-      ...read(snapshot),
-      error: error instanceof Error ? error.message : String(error),
-      errorKind: 'failed'
-    })
+    set(saveError, error instanceof Error ? error.message : String(error))
   }
 }
 
-/** Load the cached snapshot once and follow refreshes the worker announces. */
+/** Load once and follow refreshes and settings changes the worker announces. */
 export function setup(ctx: PanelContext): void {
   void load()
+  void loadValues()
   ctx.subscriptions.push(
     plugin.on('usage.changed', (payload) => {
-      const next = asSnapshot(payload)
-      set(snapshot, next)
-      if (!next.error) showUpdatedBadge()
+      set(snapshot, asSnapshot(payload))
+      void loadValues()
     })
   )
 }
@@ -230,6 +253,19 @@ function trendDays(history: readonly HistoryPoint[], id: string): number {
   if (recent.length < 2) return 1
   const span = Math.abs(recent[recent.length - 1] - recent[0])
   return Math.max(1, Math.round(span / 86_400_000))
+}
+
+function refreshOptions(current: number): { value: string; label: string }[] {
+  const minutes = REFRESH_PRESETS.includes(current)
+    ? REFRESH_PRESETS
+    : [...REFRESH_PRESETS, current].sort((left, right) => left - right)
+  return minutes.map((value) => ({
+    value: String(value),
+    label:
+      value === 0
+        ? t(env.locale, 'refreshManual')
+        : t(env.locale, 'everyMinutes', { minutes: value })
+  }))
 }
 
 function ErrorCallout({
@@ -279,10 +315,10 @@ function BucketRow({
   percentMode: 'used' | 'remaining'
 }) {
   const used = bucketHistory(history, bucket.id, 12)
-  const values = percentMode === 'remaining' ? used.map((value) => 100 - value) : used
+  const series = percentMode === 'remaining' ? used.map((value) => 100 - value) : used
   const displayed = displayPercent(bucket, percentMode)
-  const glyphs = sparkline(values)
-  const delta = deltaOf(values)
+  const glyphs = sparkline(series)
+  const delta = deltaOf(series)
   const days = trendDays(history, bucket.id)
   const title = bucket.windowName ?? bucket.name
   return (
@@ -307,7 +343,7 @@ function BucketRow({
           t(locale, 'noReset')
         )}
       </Text>
-      {values.length > 0 ? (
+      {series.length > 0 ? (
         <Row justify="between" align="center" gap="sm">
           <Text size="xs">{glyphs}</Text>
           <Text muted size="xs">
@@ -320,49 +356,115 @@ function BucketRow({
   )
 }
 
+function SettingsCard({
+  locale,
+  metricOptions,
+  selectedMetric,
+  onMetricChange
+}: {
+  locale: string
+  metricOptions: { value: string; label: string }[]
+  selectedMetric: string
+  onMetricChange: (value: string) => void
+}) {
+  const current = read(values)
+  const error = read(saveError)
+  return (
+    <Card title={t(locale, 'settingsTitle')}>
+      <Stack gap="md">
+        {read(saved) ? <Badge tone="success">{t(locale, 'saved')}</Badge> : null}
+        {error ? (
+          <Text tone="danger" size="xs">
+            {error}
+          </Text>
+        ) : null}
+
+        <RadioGroup
+          label={t(locale, 'percentMode')}
+          orientation="horizontal"
+          value={current.percentMode}
+          options={[
+            { value: 'used', label: t(locale, 'percentUsed') },
+            { value: 'remaining', label: t(locale, 'percentRemaining') }
+          ]}
+          onChange={(value) =>
+            void saveSetting('percentMode', value === 'remaining' ? 'remaining' : 'used')
+          }
+        />
+
+        <Select
+          label={t(locale, 'chipMetric')}
+          value={selectedMetric}
+          options={metricOptions}
+          onChange={onMetricChange}
+        />
+
+        <Select
+          label={t(locale, 'chipStyleLabel')}
+          value={current.chipStyle}
+          options={[
+            { value: 'percent', label: t(locale, 'chipStylePercent') },
+            { value: 'bars', label: t(locale, 'chipStyleBars') }
+          ]}
+          onChange={(value) =>
+            void saveSetting('chipStyle', value === 'bars' ? 'bars' : 'percent')
+          }
+        />
+
+        <Select
+          label={t(locale, 'refreshEvery')}
+          value={String(current.refreshMinutes)}
+          options={refreshOptions(current.refreshMinutes)}
+          onChange={(value) => void saveSetting('refreshMinutes', Number(value))}
+        />
+
+        <Switch
+          label={t(locale, 'notifyLabel')}
+          checked={current.notifyThresholds}
+          onChange={(value) => void saveSetting('notifyThresholds', value)}
+        />
+
+        <Collapsible title={t(locale, 'advancedSection')}>
+          <Stack gap="sm">
+            <Input
+              label={t(locale, 'agyPathLabel')}
+              value={read(agyPathDraft)}
+              onChange={(value) => set(agyPathDraft, value)}
+              onSubmit={() => void savePaths()}
+            />
+            <Input
+              label={t(locale, 'wslLabel')}
+              value={read(wslDraft)}
+              onChange={(value) => set(wslDraft, value)}
+              onSubmit={() => void savePaths()}
+            />
+            <Row justify="end">
+              <Button size="xs" onPress={() => void savePaths()}>
+                {t(locale, 'savePaths')}
+              </Button>
+            </Row>
+          </Stack>
+        </Collapsible>
+
+        <Text muted size="xs">
+          {t(locale, 'settingsHint')}
+        </Text>
+      </Stack>
+    </Card>
+  )
+}
+
 export default function Panel() {
   const locale = env.locale
   const data = read(snapshot)
   const loading = read(busy)
   const updated = read(showUpdated)
-  const checked = read(consentChecked)
-
-  if (!data.consented) {
-    return (
-      <Stack gap="md">
-        <Heading level={2}>{t(locale, 'title')}</Heading>
-        <Callout tone="warning" title={t(locale, 'consentTitle')}>
-          <Text size="sm">{t(locale, 'consentBody')}</Text>
-          <Text muted size="xs">
-            {t(locale, 'consentAuto')}
-          </Text>
-        </Callout>
-        <Checkbox
-          label={t(locale, 'consentCheck')}
-          checked={checked}
-          disabled={loading}
-          onChange={(next) => set(consentChecked, next)}
-        />
-        <Button disabled={!checked || loading} onPress={() => void enable()}>
-          {t(locale, 'enable')}
-        </Button>
-        {data.error && data.errorKind !== 'consent' ? (
-          <ErrorCallout
-            locale={locale}
-            error={data.error}
-            errorKind={data.errorKind}
-            hasReading={false}
-            loading={loading}
-            onRetry={() => void load()}
-          />
-        ) : null}
-      </Stack>
-    )
-  }
+  const settingsOpen = read(showSettings)
 
   const groups = groupsOf(data.reading?.buckets ?? [])
   const hasReading = groups.length > 0
   const showEmpty = !hasReading && !loading && !data.error
+
   const metricOptions: { value: string; label: string }[] = [
     { value: 'auto', label: t(locale, 'chipMetricAuto') }
   ]
@@ -380,20 +482,15 @@ export default function Panel() {
   return (
     <Stack gap="md">
       <Row justify="between" align="center" gap="sm">
-        <Stack gap="xs">
-          <Row gap="xs" align="center">
-            <Heading level={2}>{t(locale, 'title')}</Heading>
-            {updated ? <Badge tone="success">{t(locale, 'updatedBadge')}</Badge> : null}
-          </Row>
-          <Text muted size="xs">
-            {t(locale, 'subtitle')}
-          </Text>
-        </Stack>
+        <Row gap="xs" align="center">
+          <Heading level={2}>{t(locale, 'title')}</Heading>
+          {updated ? <Badge tone="success">{t(locale, 'updatedBadge')}</Badge> : null}
+        </Row>
         <Row gap="xs" align="center">
           <IconButton
             icon="settings"
             label={t(locale, 'openSettings')}
-            onPress={() => void plugin.request('usage.openSettings')}
+            onPress={() => set(showSettings, !settingsOpen)}
           />
           <IconButton
             icon="refresh"
@@ -403,6 +500,15 @@ export default function Panel() {
           />
         </Row>
       </Row>
+
+      {settingsOpen ? (
+        <SettingsCard
+          locale={locale}
+          metricOptions={metricOptions}
+          selectedMetric={selectedMetric}
+          onMetricChange={(value) => void saveChipMetric(value)}
+        />
+      ) : null}
 
       {loading ? (
         <Callout tone="accent" title={t(locale, 'refreshing')} icon="refresh">
@@ -423,16 +529,6 @@ export default function Panel() {
           hasReading={hasReading}
           loading={loading}
           onRetry={() => void load(true)}
-        />
-      ) : null}
-
-      {hasReading ? (
-        <Select
-          label={t(locale, 'chipMetric')}
-          value={selectedMetric}
-          options={metricOptions}
-          disabled={loading}
-          onChange={(value) => void saveChipMetric(value)}
         />
       ) : null}
 
@@ -479,12 +575,6 @@ export default function Panel() {
           </Text>
         </Row>
       ) : null}
-
-      <Row justify="end" align="center">
-        <Button variant="ghost" size="xs" disabled={loading} onPress={() => void turnOff()}>
-          {t(locale, 'turnOff')}
-        </Button>
-      </Row>
     </Stack>
   )
 }
