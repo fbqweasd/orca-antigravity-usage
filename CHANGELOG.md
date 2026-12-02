@@ -4,6 +4,12 @@ All notable changes to this plugin. The community directory lists the newest `vX
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-02
+
+### Fixed
+
+- Empty state no longer repeats the title in the description; it now says only how to start a read.
+
 ## 0.8.0 — 2026-12-02
 
 ### Changed

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "antigravity-usage",
   "name": "Antigravity Usage",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Antigravity (agy) quota in Orca: a single status-bar chip and panel with quota cards, inline settings, used or remaining display, trends, and optional interval refresh.",
   "license": "MIT",
   "author": {
