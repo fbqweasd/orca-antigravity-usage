@@ -6,7 +6,12 @@
 
 ![Antigravity Usage cover](assets/cover.png)
 
-Antigravity quota in Orca: a status-bar chip and a sidebar panel for **Google Antigravity (`agy`)**.
+> [!IMPORTANT]
+> **End of service (2026-12-03).** Orca 1.4.287 and newer include Antigravity usage. Enable it
+> from the usage menu or **Settings → Accounts → Antigravity** (off by default). This plugin is
+> retired and receives no further updates.
+
+This repository is kept for reference. It was a status-bar chip and sidebar panel for **Google Antigravity (`agy`)** in Orca.
 Four windows — Gemini and Claude/GPT, 5-hour and weekly — with reset countdowns, history
 sparklines, threshold alerts, used or remaining percentages, and inline settings.
 
@@ -31,11 +36,10 @@ By default the worker reads only when you ask. `refreshMinutes` adds an interval
 the worker runs `agy -p /usage` every N minutes while usage is on, and stops the timer as soon as
 you set it back to `0` or disable the plugin.
 
-Orca's built-in meter reads the same command. As of 2026-12-01, Google's Antigravity terms permit
-running the unmodified harness through supported interfaces, including the CLI in headless mode
-([terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq)). This
-plugin still never runs at startup and never reads Google OAuth tokens; it exists for a custom
-panel, local history, and a manual-by-default mode.
+Orca 1.4.287 shipped an opt-in Antigravity usage meter that reads the same command. It is now the
+maintained path; this plugin is retired. Google's 2026-12-01 terms permit running the unmodified
+harness through supported interfaces, including the CLI in headless mode
+([terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq)).
 
 ## Features
 
@@ -148,8 +152,8 @@ machine.
 
 | Surface | Status |
 | --- | --- |
-| Orca 1.4.280–1.4.284 | Tested |
-| Orca **opt-in built-in meter** (merged, not in 1.4.285) | Coexists; this plugin is an alternative, not a replacement for the official flow |
+| Orca 1.4.280–1.4.286 (this plugin) | Last tested; retired |
+| Orca 1.4.287+ built-in meter | **Use the built-in**: usage menu or Settings → Accounts → Antigravity, off by default |
 | Local Windows / Linux | Tested in CI |
 | macOS | Same Node/spawn code path; no macOS CI runner on this repository’s plan yet |
 | Windows + WSL | Supported via `wslDistro` |
@@ -161,8 +165,8 @@ machine.
 As of 2026-12-01, Google's Antigravity terms permit running the unmodified harness through
 supported interfaces, including the CLI in headless mode (`agy -p`) and a third-party UI
 ([terms](https://antigravity.google/terms), [FAQ](https://antigravity.google/docs/faq)). Orca
-restored its built-in meter on that basis: opt-in in [#53523](https://github.com/stablyai/orca/pull/53523),
-then default-on in [#54408](https://github.com/stablyai/orca/pull/54408).
+shipped an opt-in built-in meter in 1.4.287 ([#53523](https://github.com/stablyai/orca/pull/53523)),
+which Orca still describes as off by default.
 
 Repurposing the harness as a raw model proxy, reusing OAuth credentials directly, or pooling and
 reselling entitlements is still prohibited. Violations can suspend Antigravity access, with an
@@ -194,6 +198,8 @@ Logs: `orca plugin logs fbqweasd.antigravity-usage`.
 
 ## Development
 
+This project is archived. The notes below are for reference only; no new work is planned.
+
 ```
 orca-plugin.json      manifest (trusted-worker, panel, commands, chip, settings, capabilities)
 src/main.mjs          worker: agy spawn (local/WSL), history, alerts, timers
@@ -222,8 +228,9 @@ MIT — see [LICENSE](LICENSE).
 
 ## 한국어 안내
 
-Orca에서 Google Antigravity(`agy`)의 5시간/주간 쿼터를 보여주는 플러그인입니다. 상태바 칩과
-오른쪽 사이드바 패널을 제공합니다.
+**서비스 종료 (2026-12-03).** Orca 1.4.287 이상에는 Antigravity 사용량이 내장되어 있습니다.
+사용량 메뉴 또는 **Settings → Accounts → Antigravity**에서 켜세요(기본 꺼짐). 이 플러그인은
+종료되었으며 더 이상 업데이트되지 않습니다. 아래 내용은 기록용입니다.
 
 - **기본 수동, 선택적 자동**: 칩 클릭, 패널 새로고침, 명령을 실행할 때만 `agy`가 돕니다.
   `refreshMinutes`를 0보다 크게 지정하면 사용량이 켜져 있는 동안 그 주기마다 자동으로 읽습니다.
@@ -246,4 +253,4 @@ orca plugin install fbqweasd/orca-antigravity-usage
 - **정책**: 2026-12-01 개정된 Antigravity 약관은 수정하지 않은 CLI의 헤드리스 실행(`agy -p`)과
   서드파티 UI 래핑을 허용합니다. OAuth 자격 증명 직접 사용, 모델 프록시화, 계정 풀링은 여전히
   금지이며 위반 시 Antigravity 접근만 정지될 수 있습니다.
-- Orca 기본 usage 팝업에는 넣을 수 없어, 자체 상태바 칩과 사이드바 패널로 표시합니다.
+- **종료 안내**: Orca 1.4.287+의 내장 Antigravity 사용량을 사용하세요. 이 플러그인은 더 이상 유지보수되지 않습니다.

@@ -1,6 +1,6 @@
 {
   "name": "orca-antigravity-usage",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "description": "Antigravity (agy) quota meter and usage panel for Orca",

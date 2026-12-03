@@ -4,6 +4,13 @@ All notable changes to this plugin. The community directory lists the newest `vX
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-03
+
+### Changed
+
+- **End of service.** Orca 1.4.287+ ships an opt-in Antigravity usage meter (usage menu or Settings → Accounts → Antigravity). This plugin is retired and receives no further updates.
+- README now points to the built-in meter and keeps the plugin documentation for reference only.
+
 ## 0.8.1 — 2026-12-02
 
 ### Fixed
